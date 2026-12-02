@@ -135,7 +135,7 @@ ARG PY_VERSION
 ENV PATH=/usr/local/python${PY_VERSION}/bin:${PATH}
 
 # Note: Toolkit Environment variables, obtained from /usr/local/Ascend/ascend-toolkit/set_env.sh
-ENV ASCEND_TOOLKIT_HOME=/usr/local/Ascend/cann-${CANN_VERSION}
+ENV ASCEND_TOOLKIT_HOME=/usr/local/Ascend/cann
 ENV ASCEND_TOOLKIT_LATEST_HOME=/usr/local/Ascend/ascend-toolkit/latest
 
 ENV PYTHONPATH=${ASCEND_TOOLKIT_HOME}/python/site-packages:${ASCEND_TOOLKIT_HOME}/opp/built-in/op_impl/ai_core/tbe:$PYTHONPATH
@@ -210,15 +210,11 @@ COPY --from=cann-installer /usr/local/python${PY_VERSION} /usr/local/python${PY_
 COPY --from=cann-installer /usr/local/Ascend /usr/local/Ascend
 COPY --from=cann-installer /etc/Ascend /etc/Ascend
 
-# Note: The toolkit installs to a directory named by the package version, which may be the base
-# version (e.g. cann-9.2.0) or a patch version (e.g. cann-9.2.0.P006); keep the path used by the
-# environment variables stable
+# Note: The installer creates /usr/local/Ascend/cann pointing to the real version directory
+# (e.g. cann-9.3.0.P256). Use that canonical link for all paths so the layout stays identical
+# to a normal CANN installation; do not add extra version-named symlinks.
 RUN set -e; \
-    CANN_INSTALLED=$(ls -d /usr/local/Ascend/cann-[0-9]* 2>/dev/null | head -1); \
-    if [ -z "${CANN_INSTALLED}" ]; then echo "CANN installation directory not found"; exit 1; fi; \
-    if [ ! -e "/usr/local/Ascend/cann-${CANN_VERSION}" ]; then \
-        ln -s "${CANN_INSTALLED}" "/usr/local/Ascend/cann-${CANN_VERSION}"; \
-    fi
+    if [ ! -e /usr/local/Ascend/cann ]; then echo "CANN installer canonical link /usr/local/Ascend/cann not found"; exit 1; fi
 
 # Note: Set environment variables
 RUN \
@@ -229,7 +225,7 @@ RUN \
     esac) && \
     ln -sf /usr/include/c++/12/${ARCH}-openEuler-linux /usr/include/c++/12/${ARCH}-linux-gnu && \
     CANN_TOOLKIT_ENV_FILE="/usr/local/Ascend/ascend-toolkit/set_env.sh" && \
-    CANN_BISHENG_ENV_FILE="/usr/local/Ascend/cann-${CANN_VERSION}/share/info/ascendnpu-ir/bin/set_env.sh" && \
+    CANN_BISHENG_ENV_FILE="/usr/local/Ascend/cann/share/info/ascendnpu-ir/bin/set_env.sh" && \
     CANN_NNAL_ENV_FILE="/usr/local/Ascend/nnal/atb/set_env.sh --cxx_abi=${ATB_CXX_ABI:-1}" && \
     echo "source ${CANN_TOOLKIT_ENV_FILE}" >> /etc/profile && \
     echo "source ${CANN_TOOLKIT_ENV_FILE}" >> ~/.bashrc && \
@@ -240,6 +236,6 @@ RUN \
 
 ENTRYPOINT ["/bin/bash", "-c", "\
     source /usr/local/Ascend/ascend-toolkit/set_env.sh && \
-    source /usr/local/Ascend/cann-${CANN_VERSION}/share/info/ascendnpu-ir/bin/set_env.sh && \
+    source /usr/local/Ascend/cann/share/info/ascendnpu-ir/bin/set_env.sh && \
     source /usr/local/Ascend/nnal/atb/set_env.sh --cxx_abi=${ATB_CXX_ABI:-1} && \
     exec \"$@\"", "--"]
