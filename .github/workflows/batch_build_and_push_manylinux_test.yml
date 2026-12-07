@@ -1,0 +1,4 @@
+name: Batch Build and Publish manylinux Test Image
+
+on:
+  workflow_dispatch:
