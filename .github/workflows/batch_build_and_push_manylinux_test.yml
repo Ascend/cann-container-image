@@ -1,0 +1,129 @@
+name: Batch Build and Publish manylinux Test Image
+
+on:
+  pull_request:
+    branches:
+      - 'CANN-Daily'
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      cann_version:
+        description: 'CANN Version (e.g. 9.3.0-20261128161700)'
+        required: true
+        type: string
+        default: '9.3.0-20261128161700'
+      py_version:
+        description: 'Python Version (e.g. 3.12.13)'
+        required: true
+        type: string
+        default: '3.12.13'
+      chips:
+        description: 'Chips to build, comma separated. Default all. Options: a3,910b,950,310p'
+        required: false
+        type: string
+        default: 'all'
+      build_os:
+        description: 'OS to build, comma separated. Default all. Options: ubuntu,openeuler'
+        required: false
+        type: string
+        default: 'all'
+
+concurrency:
+  group: batch-cann-test
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    if: ${{ !(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'image-build-cann')) }}
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+      cann_version: ${{ steps.set-matrix.outputs.cann_version }}
+      py_version: ${{ steps.set-matrix.outputs.py_version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Generate matrix
+        id: set-matrix
+        env:
+          CANN_VERSION: ${{ inputs.cann_version }}
+          PY_VERSION: ${{ inputs.py_version }}
+          CHIPS: ${{ inputs.chips }}
+          BUILD_OS: ${{ inputs.build_os }}
+        run: |
+          CANN_VERSION="${CANN_VERSION:-9.3.0-20261128161700}"
+          PY_VERSION="${PY_VERSION:-3.12.13}"
+          PY_SHORT="${PY_VERSION%.*}"
+
+          # B version (e.g. a version ending in .B<digits>) uses today's date as the tag prefix; otherwise use the CANN version (dash -> underscore)
+          if echo "${CANN_VERSION}" | grep -qE '\.B[0-9]+$'; then
+            VERSION_MARKER=$(date +%Y.%m.%d)
+          else
+            VERSION_MARKER="${CANN_VERSION//-/_}"
+          fi
+
+          MATRIX_JSON=$(jq -n -c \
+            --arg version_marker "$VERSION_MARKER" \
+            --arg py_short "$PY_SHORT" \
+            --arg chips "${CHIPS}" \
+            --arg build_os "${BUILD_OS}" \
+            -f /dev/stdin <<'JQ'
+            def selected($sel): ($sel | split(",") | map(gsub("^[[:space:]]+|[[:space:]]+$";"") | select(. != "")));
+            def all_selected($sel): (($sel | length) == 0) or (($sel | ascii_downcase) == "all");
+            {
+              include: [
+                {chip:"a3",   soc:"A3",       dockerfile:"Dockerfile.manylinux.cann.test"},
+                {chip:"910b", soc:"910b",     dockerfile:"Dockerfile.manylinux.cann.test"},
+                {chip:"950",  soc:"950",      dockerfile:"Dockerfile.manylinux.cann.test"},
+                {chip:"310p", soc:"310p",     dockerfile:"Dockerfile.manylinux.cann.test"}
+              ]
+              | map(. as $item | select(all_selected($chips) or (selected($chips) | index($item.chip) != null)))
+              | map(. as $item | select(all_selected($build_os) or (selected($build_os) | index($item.os) != null)))
+              | map(. + {tag: ($version_marker + "-" + .chip + "-manylinux_2_34" + "-py" + $py_short)})
+            }
+          JQ
+          )
+
+          {
+            echo "matrix<<EOF"
+            echo "$MATRIX_JSON"
+            echo "EOF"
+            echo "cann_version=${CANN_VERSION}"
+            echo "py_version=${PY_VERSION}"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    strategy:
+      max-parallel: 8
+      fail-fast: false
+      matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
+    uses: ./.github/workflows/build_and_push_manylinux_test.yml
+    with:
+      cann_tag: ${{ matrix.tag }}
+      cann_version: ${{ needs.prepare.outputs.cann_version }}
+      py_version: ${{ needs.prepare.outputs.py_version }}
+      soc: ${{ matrix.soc }}
+      soc_lower: ${{ matrix.chip }}
+      dockerfile: ${{ matrix.dockerfile }}
+      push: ${{ github.event_name != 'pull_request' }}
+    secrets: inherit
+
+  trigger-image-sync:
+    name: Trigger image sync
+    needs: build
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch sync-tools sync-images
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.SYNC_TOOLS_TOKEN }}
+          script: |
+            await github.rest.actions.createWorkflowDispatch({
+              owner: 'ascend-gha-runners',
+              repo: 'sync-tools',
+              workflow_id: 'sync-images.yml',
+              ref: 'main',
+            });
