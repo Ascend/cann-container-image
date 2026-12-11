@@ -48,18 +48,18 @@ jobs:
               echo "## CANN \`$version\` is announced but not covered"
               echo
               echo "- Announced: $publish"
-              echo "- Source: [CANN bulletins page](https://www.hiascend.com/productbulletins?tab=CANN)"
+              echo "- Source: [CANN bulletins](https://www.hiascend.com/productbulletins?tab=CANN) / [CANN downloads](https://www.hiascend.com/developer/download/community/result?module=cann)"
               echo
-              echo "To generate a draft release PR, comment on this issue:"
+              echo "To generate the release branch, comment on this issue:"
               echo
               if [[ "$version" == *-beta.* ]]; then
                 if [ -n "$oss_dir" ]; then
                   echo "- \`/release-cann $version $oss_dir\` (OBS directory"
                   echo "  detected automatically; \`<link-id>\` is the"
-                  echo "  \`CANN x.y.Tn\` directory from the bulletin download links)"
+                  echo "  \`CANN x.y.Tn\` directory from the CANN download page)"
                 else
                   echo "- \`/release-cann $version <link-id>\` - \`<link-id>\` is the"
-                  echo "  \`CANN x.y.Tn\` OBS directory from the bulletin download links,"
+                  echo "  \`CANN x.y.Tn\` OBS directory from the CANN download page or bulletin download links,"
                   echo "  e.g. \`9.2.T3\`"
                 fi
               else

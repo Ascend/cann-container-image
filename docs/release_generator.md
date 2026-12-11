@@ -2,55 +2,88 @@
 
 [English](release_generator.md) | [简体中文](release_generator_zh.md)
 
-`tools/cann_release/generator.py` turns one CANN version into the complete
-release change-set. `.github/workflows/release_cann_agent.yml` runs it from a
-`/release-cann` issue comment, gates the result and pushes a branch. The code
-is split into `generator.py` (CLI and orchestration), `matrix.py`,
-`repo_files.py` and `docs.py`; `registry.py` and `availability.py` are shared
-with the monitor. `docs/cann_release_monitor.md` covers the monitor itself.
+`tools/cann_release/generator.py` takes a CANN version and builds the release
+change-set from `release_matrix.json`: build arg files, Dockerfiles, publish
+registries, option lists in the four build/push workflows, `supported_tags.md`,
+and the OVERVIEW blocks. `release_cann_agent.yml` runs the generator from an
+issue comment, gates the staged set, and pushes the release branch; the
+maintainer opens the PR.
 
-## The contract
+## Usage
 
-* Generation runs on top of the **upstream base ref** (`main` by default),
-  never on the triggering branch's state, so the release PR contains only the
-  version change-set.
-* The workflow **stops at the branch**. It posts the branch name and a
-  `compare` link; opening the PR is a deliberate human action. The only write
-  credential is a repository-scoped `RELEASE_PUSH_TOKEN` (Contents and
-  Workflows read/write), because GitHub never lets `GITHUB_TOKEN` update
-  workflow files.
-* The generator only writes the working tree; the workflow commits, pushes
-  and reports.
+### Issue trigger
 
-## Trigger
+Comment on the version notification issue:
 
 ```
-/release-cann <version>              (stable)
-/release-cann <version> <x.y.Tn>     (beta)
+/release-cann <version>              # stable
+/release-cann <version> <x.y.Tn>     # beta
 ```
 
-Accepted only when all of the following hold: the comment is on an issue whose
-title is `New CANN release detected: <version>`, the commenter has write access
-to the repository (OWNER, MEMBER or COLLABORATOR), the version equals the issue
-title's version, and both tokens pass their regexes. `workflow_dispatch` (with
-`version` / `link_id` inputs) bypasses the guard for rehearsals.
+The comment is accepted only when all of the following hold: the issue title is
+`New CANN release detected: <version>`, the commenter has write access to the
+repository (OWNER, MEMBER or COLLABORATOR), the version equals the issue
+title's version, and both the version and link-id pass their regexes.
 
-`tools/cann_release/prepare_upstream_state.sh <upstream-url> <ref> <branch>`:
+`workflow_dispatch` provides `version` and `link_id` inputs and bypasses the
+comment guard for rehearsals.
 
-1. fetches the upstream ref with full history, so the later push carries
-   every object,
-2. force-creates the release branch at that upstream commit.
+The workflow creates a `release-cann-<version>` branch and replies with a
+`compare` link. The maintainer opens the PR from that link; the workflow does
+not open it automatically.
 
-The generator then runs from the checked-out tree, so the release change-set
-never carries the automation itself. The staging gate adds **only
-release-owned paths** explicitly (a path-scoped `git add -A -- ...`, never a
-bare `git add -A`) and verifies the staged set is non-empty and entirely
-within the allowlist before committing.
+### Local runs and dry run
 
-## The release matrix is declarative
+Run from the repository root:
 
-`tools/cann_release/release_matrix.json` is the single source of truth for what
-a release contains:
+```
+python3 tools/cann_release/generator.py <version> [--link-id <x.y.Tn>]
+```
+
+Beta versions require the OBS `x.y.Tn` directory; stable versions must not
+provide one. With `--dry-run`, the generator validates the version, builds the
+matrix, probes OBS and prints every tag plus the files it would change, without
+writing to the tree. This is useful when reviewing a matrix change or a new
+chip.
+
+## Implementation
+
+### Run flow
+
+```mermaid
+flowchart TD
+    A[/release-cann or workflow_dispatch/] --> B[Validate version and link-id]
+    B --> C[Fetch upstream base and create release branch]
+    C --> D[Build entries from release_matrix.json]
+    D --> E[Probe OBS packages]
+    E --> F[Write arg files, Dockerfiles, registries, workflows, docs]
+    F --> G[Generator self-check and staging gate]
+    G --> H[Commit and push the branch]
+    H --> I[Reply with the compare link]
+```
+
+### Generated files
+
+The generator updates:
+
+* `build_cann_arg.json` / `build_manylinux_arg.json`: only the version being
+  released. Historical entries are not appended here: `tools/template.py`
+  renders every entry in the arg files, so appending old versions would rebuild
+  them. Historical tags remain in the publish registries.
+* `cann_publish_version.json` / `manylinux_publish_version.json`: the new tags
+  are prepended and the history is kept.
+* `cann/<tag>/Dockerfile`, `cann/<tag>-devel/Dockerfile` and
+  `manylinux/<tag>/Dockerfile`.
+* The `options:` lists in the four build/push workflows.
+* `tools/template.py`: the beta `ALPHA_DICT`; Dockerfiles are rendered from
+  its templates.
+* `supported_tags.md`: a section for the new version.
+* `OVERVIEW.md` / `OVERVIEW.zh.md`: marker blocks, the tag example row, and
+  version references in the quick-start.
+
+### Release matrix
+
+`tools/cann_release/release_matrix.json` defines what a release contains:
 
 ```jsonc
 {
@@ -68,64 +101,77 @@ a release contains:
 }
 ```
 
-* The generator builds `chips x os x py` in the listed order. Adding or
-  dropping a chip / OS / Python version is a **one-line config change**; no
-  code change and no hand-editing of the arg files.
-* The previous release only supplies entry ordering and formatting templates;
-  the cartesian product always comes from this file.
-* The difference against the previous release is reported (added / dropped
-  combinations) but never blocks: the config is the intent.
-* `arches` is **not** a matrix dimension. A tag builds both architectures; the
-  availability policy (`tools/cann_release/release_profiles.json`) lists which
-  archives must exist on OBS.
-* Every generated tag is probed against OBS (toolkit, nnal, per-chip ops, both
-  arches) before anything is written. A missing or unclear answer aborts.
+The generator builds `chips x os x py` in the listed order. Adding or removing
+a chip, OS or Python version is a one-line config change; no code change or
+manual arg-file edit is needed. The previous release supplies only entry
+ordering and formatting templates; the cartesian product always comes from
+this file.
 
-## Formats the generator relies on
+Differences against the previous release are printed (added/dropped
+combinations) but do not block generation. `arches` is not a matrix dimension:
+one tag builds both architectures, and the availability policy in
+`release_profiles.json` lists the OBS packages that must exist.
 
-| Contract | Where | Failure mode |
+### File formats
+
+| Contract | Where | Failure |
 |---|---|---|
-| `        options:` followed by `          - <tag>` | the four build/push ymls | names the expected anchor and says to update the generator or workflow |
+| `        options:` followed by `          - <tag>` | the four build/push workflows | reports the expected anchor and asks to update the generator or workflow |
 | `ALPHA_DICT = { ... }` ending with a `}`-only line | `tools/template.py` | `EXIT_DRIFT` with the expected shape |
-| byte-reproducible JSON (`json.dump` indent 2 or 4 + optional EOF newline) | the four registration files | `EXIT_FORMAT`; the file is never reformatted silently |
-| one `<!-- RELEASED:BEGIN/END -->` and one `<!-- LATEST:BEGIN/END -->` pair per OVERVIEW | `OVERVIEW.md`, `OVERVIEW.zh.md` | `EXIT_DRIFT` with instructions to re-add the markers or set `docs.mode=skip` |
+| byte-reproducible JSON (`json.dump` indent 2 or 4, optional EOF newline) | the four arg/registration JSON files | `EXIT_FORMAT`; no silent reformatting |
+| exactly one `<!-- RELEASED:BEGIN/END -->` and one `<!-- LATEST:BEGIN/END -->` pair per OVERVIEW | `OVERVIEW.md`, `OVERVIEW.zh.md` | `EXIT_DRIFT`; re-add the markers or set `docs.mode=skip` |
 | `### CANN <version>` heading | `supported_tags.md` | `EXIT_DRIFT` |
 
-## Documentation block
+### OVERVIEW blocks
 
-`OVERVIEW.md` / `OVERVIEW.zh.md` are prose documents with two fenced regions
-the generator owns:
+`OVERVIEW.md` / `OVERVIEW.zh.md` are prose documents with two marker regions
+owned by the generator:
 
 ```
 <!-- RELEASED:BEGIN --> ... <!-- RELEASED:END -->
 <!-- LATEST:BEGIN -->  ... <!-- LATEST:END -->
 ```
 
-Everything outside the markers can be rewritten freely. Inside, the generator
-writes the released sentence, the LATEST heading/intro/table/note, in the
-document's own wording and separators (`toolkit, ops, nnal` vs
-`toolkit、ops、nnal`). The generator also refreshes the tag-naming example row
-(the new version is prepended) and every version reference in the quick-start
-chip comments and `CANN_TAG=` samples, so the prose cannot lag behind the
-LATEST block.
+Everything outside the markers can be edited freely. Inside, the generator
+writes the released sentence, the LATEST heading, introduction, table and note,
+using each document's own wording and separators (`toolkit, ops, nnal` vs
+`toolkit、ops、nnal`). It also refreshes the tag-naming example row and the
+version references in the quick-start chip comments and `CANN_TAG=` samples so
+the prose cannot lag behind the LATEST block.
 
-`tools/cann_release/release_profiles.json` exposes `docs.mode`:
+`tools/cann_release/release_profiles.json` provides `docs.mode`: `block`
+rewrites the marker blocks (default); `skip` leaves the docs untouched, which is
+useful during a documentation rewrite. The generator reports when it skips.
 
-* `block` - rewrite the marker blocks (default),
-* `skip` - leave the docs alone (useful while a documentation rewrite is in
-  flight); the generator reports that it skipped them.
+### Commit and push
 
-## Dry run
+The workflow checks out the current repository with `RELEASE_PUSH_TOKEN` and a
+full fetch, then runs `prepare_upstream_state.sh`: it fetches
+`UPSTREAM_REPO@UPSTREAM_REF` (default `Ascend/cann-container-image@main`) with
+full history and force-creates `release-cann-<version>` at that commit. The
+generator runs from this base, so the release change-set contains no
+automation changes.
 
-```
-python3 tools/cann_release/generator.py <version> [--link-id <x.y.Tn>] --dry-run
-```
+The staging gate adds only release-owned paths (a path-scoped
+`git add -A -- ...`) and verifies that the staged set is non-empty and entirely
+within the allowlist. Generated Dockerfiles inherit trailing whitespace from
+the templates, so the whitespace check excludes `cann/` and `manylinux/`;
+hand-edited release files are still checked.
 
-Validates the version, builds the matrix, probes OBS and prints every tag plus
-the files that would change - without touching the tree. Useful when reviewing
-a matrix change or a new chip.
+The commit uses `RELEASE_GIT_NAME` / `RELEASE_GIT_EMAIL` for the author,
+committer and `Signed-off-by`. Both must be set to the CLA identity; otherwise
+the workflow falls back to `<actor>@users.noreply.github.com`, which may fail
+the CLA check.
 
-## Exit codes
+`RELEASE_PUSH_TOKEN` is a secret and needs Contents and Workflows read/write;
+`GITHUB_TOKEN` cannot update workflow files. `RELEASE_UPSTREAM_REPO` /
+`RELEASE_UPSTREAM_REF` are optional and default to upstream `main`.
+
+The release branch is pushed to the repository running the workflow; the
+`compare` link always targets `UPSTREAM_REPO`. If the workflow runs in a fork,
+the branch stays in the fork and the PR still targets upstream.
+
+### Exit codes
 
 | Code | Meaning |
 |---|---|
@@ -133,23 +179,23 @@ a matrix change or a new chip.
 | 2 | policy reject (unknown naming, beta without link-id, stable with link-id) |
 | 3 | packages unavailable or probe inconclusive |
 | 4 | version already covered |
-| 5 | drift / inconsistent repo state (anchors, markers, matrix shape) |
-| 6 | a registration file's formatting cannot be reproduced by `json.dump` |
+| 5 | drift / inconsistent repository state (anchors, markers, matrix shape) |
+| 6 | an arg/registration JSON file cannot be reproduced by `json.dump` |
 
-## Verification performed
+## Verification
 
 The declarative generator was replayed against the real `9.2.0-beta.2` release
-commit (`a36525fb`, from parent `814c9cfa`): every registration file, the four
-workflow ymls, `supported_tags.md`, `template.py` and the marker-fenced
-OVERVIEW blocks came out **byte-identical**. The only differences were the
-expected live inputs (the Python patch version moved on); the tag examples are
-now refreshed by the generator as well.
+commit (`a36525fb`, parent `814c9cfa`): the four arg/registration JSON files,
+the four workflow ymls, `supported_tags.md`, `template.py` and the marker-fenced
+OVERVIEW content came out byte-identical. The only differences were the
+expected live inputs (the Python patch version moved on); the tag examples and
+`CANN_TAG` samples are now refreshed by the generator as well.
 
 ## Known limits
 
 * Beta versions need the OBS `x.y.Tn` directory, which cannot be derived from
-  the version string; the monitor's scan discovers it and prints it in the
-  issue for copy-paste.
+  the version string; the monitor finds it and prints it in the issue for
+  copy-paste.
 * The generator is Ubuntu-only (CI) and expects the repository layouts above;
   a layout change is reported as drift at generation time.
-* It validates packaging, never runtime behaviour on an NPU.
+* It validates packaging, not runtime behaviour on an NPU.
