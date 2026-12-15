@@ -89,10 +89,11 @@ def fetch_bulletin_versions(session):
         except (KeyError, TypeError) as exc:
             raise BulletinAPIError(
                 f"unexpected bulletin payload: {exc}: {str(payload)[:300]}")
+        before = len(versions)
         for item in data:
             versions[normalize_version_name(item["versionName"])] = {
                 "id": item["id"], "publishTime": item["publishTime"]}
-        if not data or len(versions) >= total:
+        if not data or len(versions) >= total or len(versions) == before:
             return versions
         page += 1
 
