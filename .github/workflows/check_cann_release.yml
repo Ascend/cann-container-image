@@ -90,14 +90,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          jq -r '.new_versions[].version' /tmp/report.json > /tmp/still-uncovered.txt
-          gh issue list --state open \
+          gh issue list --state open --limit 100 \
             --search '"New CANN release detected" in:title' \
             --json number,title |
-          jq -r '.[] | [.number, .title] | @tsv' |
-          while IFS=$'\t' read -r number title; do
-            version="${title#New CANN release detected: }"
-            if ! grep -Fxq "$version" /tmp/still-uncovered.txt; then
+          jq -r '.[]
+                 | select(.title | startswith("New CANN release detected: "))
+                 | [.number, (.title | ltrimstr("New CANN release detected: "))] | @tsv' |
+          while IFS=$'\t' read -r number version; do
+            if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]; then
+              continue
+            fi
+            if PYTHONPATH=cann_release_automation python3 -c \
+              'import sys; from common.registry import is_known, known_tokens; sys.exit(0 if is_known(sys.argv[1], known_tokens()) else 1)' \
+              "$version"; then
               gh issue close "$number" --comment \
                 "CANN \`$version\` is now covered by the repository."
             fi

@@ -27,7 +27,7 @@ issue 正文只在创建时写入，包含版本、公告时间、使用提示�
 
 `release_cann_agent.yml` 负责生成发布分支，具体流程见 [release_generator.md](release_generator.md)。
 
-版本进入仓库后（tag、publish 路径、workflow 选项或 `supported_tags.md` 中任意一处出现该版本），下一次监控运行不会再报告它，对应 issue 会关闭；版本如果因为被跳过、或当前矩阵下包不齐而不再可发版，也会关闭。
+版本进入仓库后（tag、publish 路径、workflow 选项或 `supported_tags.md` 中任意一处出现该版本），下一次监控运行会关闭对应 issue 并评论“已覆盖”。版本从 `new_versions` 消失不会导致关闭：下载页失败、更新到下一版、跳过历史或 OBS 包不齐时，issue 保持打开。
 
 `announced_not_buildable` 中的版本不会创建 issue，只写入工作流运行摘要。issue 是通知渠道，GitHub 会根据 watch 设置通知本仓库的订阅者。仓库需要启用 Issues，否则创建 issue 会失败。
 
@@ -49,11 +49,12 @@ python3 cann_release_automation/monitor.py --check
     {"version": "9.1.0-beta.2", "publishTime": "2026/07/09",
      "reason": "package set incomplete under 9.1.T7 (8/14 files missing)",
      "missing": ["Ascend-cann-310p-ops_9.1.0-beta.2_linux-aarch64.run"]}
-  ]
+  ],
+  "covered_versions": ["9.2.2", "9.3.0-beta.1"]
 }
 ```
 
-`new_versions` 中的版本可以发版；`announced_not_buildable` 中的版本已公告，但 OBS 包不齐，`missing` 列出缺失文件。
+`new_versions` 中的版本可以发版；`announced_not_buildable` 中的版本已公告，但 OBS 包不齐，`missing` 列出缺失文件；`covered_versions` 是合并数据源中仓库已经覆盖的版本。
 
 ## 实现
 
@@ -71,7 +72,7 @@ python3 cann_release_automation/monitor.py --check
 
 ### 版本判断
 
-一个版本需要同时满足以下条件，才会进入 `new_versions`。
+一个版本需要同时满足以下条件，才会进入 `new_versions`。版本名匹配不上 `cann_release_automation/config/release_profiles.json` 中任何 `kinds` 规则的，会记一条警告并跳过，由人工按 skill 处理。
 
 1. **仓库尚未覆盖。** 版本号出现在以下任一位置，即视为已覆盖：
    * `build_cann_arg.json` 或 `build_manylinux_arg.json` 中的 tag；
@@ -91,7 +92,7 @@ python3 cann_release_automation/monitor.py --check
 
    两个条件都不满足的版本视为已跳过的历史，不再报告。
 
-3. **OBS 包齐全。** 需要 toolkit、nnal，以及当前发布（`build_cann_arg.json` / `build_manylinux_arg.json` 中最新版本）里每个芯片的 ops 包，aarch64 和 x86_64 两个架构都要有：
+3. **OBS 包齐全。** 需要 toolkit、nnal，以及 `cann_release_automation/config/release_matrix.json` 中声明的每个芯片（`cann` 和 `manylinux` 芯片的并集）的 ops 包，aarch64 和 x86_64 两个架构都要有：
 
    ```
    Ascend-cann-toolkit_<version>_linux-<arch>.run
@@ -121,9 +122,9 @@ flowchart TD
     P -- 否 --> K[创建 issue]
 
     A --> L[检查已有 issue]
-    L --> M{版本还在 new_versions?}
-    M -- 是 --> O[保持打开]
-    M -- 否 --> N[关闭 issue]
+    L --> M{仓库已覆盖该版本?}
+    M -- 否 --> O[保持打开]
+    M -- 是 --> N[关闭 issue]
 ```
 
 公告接口失败时，运行会直接失败，不会进入创建或关闭 issue 的步骤。
@@ -174,7 +175,7 @@ flowchart TD
 * 对每个 `new_versions` 版本，先查找同标题的 open issue；存在则保留，不存在才创建，标题固定为 `New CANN release detected: <version>`。
 * 去重按标题完全匹配，并且只检查 open issue。仅使用 `in:title` 搜索时，`9.3.0` 会前缀匹配到 `9.3.0-beta.1`，因此还需要比较完整标题。手动关闭一个尚未发布的 issue 后，下一次运行会重新创建。
 * 正文只在创建时写入，包含版本、公告时间、使用提示和 beta 的 OBS 目录。
-* 每次运行都会检查已有 issue。版本不再出现在 `new_versions` 中时（已覆盖、被跳过，或当前矩阵下包不齐），对应 issue 会关闭。
+* 每次运行都会检查已有 issue。只有标题精确以 `New CANN release detected: ` 开头、且版本已被仓库覆盖（`is_known`）的 issue 才会关闭；被跳过或当前矩阵下包不齐的版本保持打开。
 * 公告接口返回空或结构异常时，运行失败，不将空结果视为“没有新版本”，也不关闭任何 issue。
 
 工作流使用 `contents: read` 和 `issues: write` 权限，并通过 `cann-release-check` 并发组串行化，避免两次运行同时创建或关闭同一个 issue。
@@ -200,7 +201,7 @@ flowchart TD
 下载页的下载链接中通常包含官方目录（例如 `CANN 9.3.T2`），能够提取时直接使用；提取不到时扫描 `x.y.T1` 到 `x.y.T600`，找到第一个完整目录后停止。`unknown_budget` 用于在网关不可达时尽快中止。
 
 **issue 为什么不会每天重复或改写？**
-去重按标题完全匹配，并且只检查 open issue；同标题 issue 已存在时不会重复创建，正文也只在创建时写入。手动关闭尚未发布的 issue 后，下一次运行会重新创建；版本不再出现在 `new_versions` 中后，下一次运行会关闭对应 issue。
+去重按标题完全匹配，并且只检查 open issue；同标题 issue 已存在时不会重复创建，正文也只在创建时写入。手动关闭尚未发布的 issue 后，下一次运行会重新创建；仓库覆盖该版本后，下一次运行会关闭对应 issue，因其它原因离开 `new_versions` 不会关闭。
 
 **监控器会构建或发布镜像吗？**
 不会。监控器只读取公告、下载页和 OBS，并输出 JSON；issue 的创建和关闭由工作流负责，镜像构建和发布仍由后续发布流程完成。

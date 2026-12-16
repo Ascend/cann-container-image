@@ -7,10 +7,6 @@
     {"kind": "beta", "pattern": "^\\d+\\.\\d+\\.\\d+-beta\\.\\d+$"},
     {"kind": "stable", "pattern": "^\\d+\\.\\d+\\.\\d+$"}
   ],
-  "url_layout": {
-    "stable": "{base}/CANN/CANN%20{version}",
-    "beta": "{base}/CANN/CANN%20{link_id}"
-  },
   "beta_requires_link_id": true,
   "link_id_pattern": "^\\d+\\.\\d+\\.T\\d+$",
   "docs": {

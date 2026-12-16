@@ -6,8 +6,9 @@ Run from the repository root:
     python3 cann_release_automation/monitor.py --check
 
 Prints a JSON report with ``new_versions`` (uncovered, buildable stable/beta
-versions) and ``announced_not_buildable`` (announced, but OBS lacks part of
-the package set).
+versions), ``announced_not_buildable`` (announced, but OBS lacks part of the
+package set), and ``covered_versions`` (versions in the merged bulletin/download
+map that the repository already covers).
 
 A version is reported only when it is uncovered, fresh (it sorts above the
 newest covered version, or was published after the newest covered publish
@@ -23,11 +24,11 @@ import sys
 import requests
 
 from common.availability import (AvailabilityUnknown, cann_url_prefix, check_files,
-                          current_chips, load_availability_policy, obs_base_url,
-                          probe_settings, required_files, scan_beta,
+                          obs_base_url, probe_settings, required_files, scan_beta,
                           version_sort_key, TEMPLATE_PY)
-from common.registry import (ARG_CANN_JSON, ARG_MANYLINUX_JSON, is_known,
-                      known_tokens)
+from common.matrix import MatrixError, load_matrix_chips
+from common.profiles import classify_version as match_kind, load_profiles
+from common.registry import is_known, known_tokens
 
 BULLETIN_LIST_URL = ("https://www.hiascend.com/ascendgateway/ascendservice/"
                      "bulletins/front/list")
@@ -54,13 +55,6 @@ def normalize_version_name(name):
 
 class BulletinAPIError(RuntimeError):
     """The bulletin gateway answered unexpectedly."""
-
-
-def classify_version(version):
-    """Classify a bulletin version name as stable or beta."""
-    if "beta" in version:
-        return "beta"
-    return "stable"
 
 
 def make_session():
@@ -253,15 +247,34 @@ def cmd_check(session):
     tokens = known_tokens()
     oss_hints = merge_download_page(bulletins, fetch_download_page_latest(session))
     candidates = candidate_versions(bulletins, tokens)
-    policy = load_availability_policy(PROFILES_JSON)
+    covered_versions = sorted(
+        (v for v in bulletins if is_known(v, tokens)),
+        key=version_sort_key)
+    try:
+        profiles = load_profiles(PROFILES_JSON)
+    except (OSError, ValueError) as exc:
+        raise BulletinAPIError(f"cannot load {PROFILES_JSON}: {exc}") from exc
+    kinds = profiles.get("kinds", [])
+    try:
+        policy = profiles["availability"]
+    except KeyError as exc:
+        raise BulletinAPIError(
+            f"{PROFILES_JSON} has no 'availability' section") from exc
+    try:
+        chips = load_matrix_chips()
+    except MatrixError as exc:
+        raise BulletinAPIError(f"invalid release matrix: {exc}") from exc
     base_url = obs_base_url(TEMPLATE_PY)
-    chips = current_chips(ARG_CANN_JSON, ARG_MANYLINUX_JSON)
     print(f"[cann-release] probing packages for {len(candidates)} candidate(s); "
           f"matrix chips: {chips}", file=sys.stderr)
 
     new_versions, not_buildable = [], []
     for version in candidates:
-        kind = classify_version(version)
+        kind = match_kind(version, kinds)
+        if kind is None:
+            print(f"[cann-release] skipping {version}: no matching naming kind",
+                  file=sys.stderr)
+            continue
         publish_time = bulletins[version].get("publishTime") or ""
         buildable, oss_dir, reason, missing = buildability(
             version, kind, policy, base_url, chips,
@@ -278,7 +291,8 @@ def cmd_check(session):
                   file=sys.stderr)
 
     print(json.dumps({"new_versions": new_versions,
-                      "announced_not_buildable": not_buildable},
+                      "announced_not_buildable": not_buildable,
+                      "covered_versions": covered_versions},
                      indent=2, ensure_ascii=False))
 
 

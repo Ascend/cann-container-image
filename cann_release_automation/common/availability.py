@@ -9,7 +9,6 @@ Anonymous HEAD answers: 200 present, 403/404 missing, anything else unknown.
 Unknown is retried with backoff and then reported as an error - never as
 "missing", so a flaky gateway cannot suppress a real release.
 """
-import json
 import os
 import random
 import re
@@ -75,34 +74,6 @@ def obs_base_url(template_path):
     if not match:
         raise RuntimeError(f"could not parse BASE_URL from {template_path}")
     return match.group(1)
-
-
-def load_availability_policy(profiles_path):
-    """The 'availability' section of release_profiles.json."""
-    with open(profiles_path, "r", encoding="utf-8") as f:
-        policy = json.load(f)
-    try:
-        return policy["availability"]
-    except KeyError:
-        raise RuntimeError(f"{profiles_path} has no 'availability' section")
-
-
-def current_chips(arg_cann_path, arg_manylinux_path):
-    """Chips covered by the newest version block of both arg files."""
-    chips = set()
-    for path in (arg_cann_path, arg_manylinux_path):
-        if not os.path.exists(path):
-            continue
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        for group in data.values():
-            if not group:
-                continue
-            newest = max((entry["cann_version"] for entry in group),
-                         key=version_sort_key)
-            chips.update(entry["cann_chip"] for entry in group
-                         if entry["cann_version"] == newest)
-    return sorted(chips)
 
 
 def required_files(policy, version, chips):

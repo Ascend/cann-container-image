@@ -21,6 +21,9 @@ import sys
 
 from common.availability import (TEMPLATE_PY, cann_url_prefix, check_files,
                           obs_base_url, probe_settings, required_files)
+from common.matrix import matrix_chips
+from common.profiles import classify_version as match_kind
+from common.profiles import load_profiles
 from generator_lib.docs import prepend_supported_tags, update_overview
 from generator_lib.matrix import build_matrix_entries, load_matrix, report_matrix_diff
 from common.registry import (ARG_CANN_JSON, ARG_MANYLINUX_JSON, PUBLISH_CANN_JSON,
@@ -41,19 +44,19 @@ OVERVIEW_FILES = ("OVERVIEW.md", "OVERVIEW.zh.md")
 
 def load_policy():
     try:
-        return json.loads(read_text(PROFILES_JSON))
+        return load_profiles(PROFILES_JSON)
     except (OSError, ValueError) as exc:
         abort(EXIT_POLICY, f"cannot load {PROFILES_JSON}: {exc}")
 
 
 def classify_version(version, policy):
     """Return the kind ('stable'/'beta') the version matches, else abort."""
-    for spec in policy.get("kinds", []):
-        if re.match(spec["pattern"], version):
-            return spec["kind"]
-    abort(EXIT_POLICY, f"version '{version}' matches no naming pattern in "
-                       f"{PROFILES_JSON}; extend the config or use the "
-                       "release-cann-image skill manually")
+    kind = match_kind(version, policy.get("kinds", []))
+    if not kind:
+        abort(EXIT_POLICY, f"version '{version}' matches no naming pattern in "
+                           f"{PROFILES_JSON}; extend the config or use the "
+                           "release-cann-image skill manually")
+    return kind
 
 
 def resolve_link_id(kind, link_id, policy):
@@ -153,7 +156,7 @@ def main():
     print(f"[cann-release] declared matrix: {len(new_cann)} cann + "
           f"{len(new_manylinux)} manylinux tags")
 
-    chips = sorted({e["cann_chip"] for e in new_cann + new_manylinux})
+    chips = matrix_chips(matrix)
     probe_packages(args.version, kind, link_id, policy, chips)
 
     if args.dry_run:

@@ -38,9 +38,9 @@ A maintainer comments on the issue with:
 
 Once the version is covered by the repository (a tag, publish path, workflow
 option line, or `supported_tags.md` heading contains it), the next monitor run
-no longer reports it and closes the issue. The issue also closes when the
-version leaves `new_versions` for another reason, such as being skipped or
-missing packages for the current matrix.
+closes the issue with "is now covered". An issue is not closed because the
+version dropped out of `new_versions`: a download-page failure, a newer latest
+version, skipped history, or incomplete OBS packages leave the issue open.
 
 Versions in `announced_not_buildable` do not get an issue; they only appear in
 the workflow run summary. Issues are the notification channel: GitHub notifies
@@ -66,13 +66,15 @@ checking why a version was not reported:
     {"version": "9.1.0-beta.2", "publishTime": "2026/07/09",
      "reason": "package set incomplete under 9.1.T7 (8/14 files missing)",
      "missing": ["Ascend-cann-310p-ops_9.1.0-beta.2_linux-aarch64.run"]}
-  ]
+  ],
+  "covered_versions": ["9.2.2", "9.3.0-beta.1"]
 }
 ```
 
 Versions in `new_versions` are ready to build. Versions in
 `announced_not_buildable` are announced, but their OBS package set is
-incomplete; `missing` lists the missing files.
+incomplete; `missing` lists the missing files. `covered_versions` lists
+versions in the merged sources that the repository already covers.
 
 ## Implementation
 
@@ -102,7 +104,10 @@ versions need the page hint or a directory scan for `x.y.Tn`.
 
 ### Version checks
 
-A version enters `new_versions` only when all three checks pass.
+A version enters `new_versions` only when all three checks pass. Versions
+whose names match no `kinds` pattern in
+`cann_release_automation/config/release_profiles.json` are skipped with a
+warning; they are handled with the manual skill.
 
 1. **The repository does not cover it yet.** A version is covered when it
    appears in any of:
@@ -130,9 +135,9 @@ A version enters `new_versions` only when all three checks pass.
    treated as skipped history and is not reported.
 
 3. **Its OBS package set is complete.** The monitor needs toolkit, nnal, and
-   the per-chip ops archive for every chip of the current release (the newest
-   version in `build_cann_arg.json` / `build_manylinux_arg.json`), on both
-   aarch64 and x86_64:
+   the per-chip ops archive for every chip declared in
+   `cann_release_automation/config/release_matrix.json` (the union of the
+   `cann` and `manylinux` chips), on both aarch64 and x86_64:
 
    ```
    Ascend-cann-toolkit_<version>_linux-<arch>.run
@@ -164,9 +169,9 @@ flowchart TD
     P -- no --> K[Create issue]
 
     A --> L[Check existing issues]
-    L --> M{Still in new_versions?}
-    M -- yes --> O[Keep open]
-    M -- no --> N[Close issue]
+    L --> M{Repository covers version?}
+    M -- no --> O[Keep open]
+    M -- yes --> N[Close issue]
 ```
 
 A bulletin failure stops the run before either branch runs.
@@ -232,9 +237,10 @@ issues.
   recreated on the next run.
 * The body is written once, with version, bulletin time, usage hint and the
   beta OBS directory.
-* Every run checks existing issues. When a version is no longer in
-  `new_versions` (covered, skipped, or missing packages for the current
-  matrix), its issue is closed.
+* Every run checks existing issues. Only issues whose exact title starts with
+  `New CANN release detected: ` and whose version is covered by the repository
+  (`is_known`) are closed. Versions that are skipped or missing packages for
+  the current matrix stay open.
 * An empty or malformed bulletin response fails the run; it is never treated
   as "nothing new", and it closes no issues.
 
@@ -283,8 +289,9 @@ aborts when `unknown_budget` candidates stay unknown.
 Deduplication uses an exact title match and only checks open issues, so an
 open issue with the same title is not created again. The body is written only
 on creation; later runs do not edit it. A manually closed issue for an
-uncovered version is recreated on the next run. When the version leaves
-`new_versions`, the next run closes the issue.
+uncovered version is recreated on the next run. When the repository covers
+the version, the next run closes the issue; leaving `new_versions` for any
+other reason does not close it.
 
 **Does the monitor build or publish images?**
 No. It only reads the bulletins, the download page and OBS, and prints JSON.
