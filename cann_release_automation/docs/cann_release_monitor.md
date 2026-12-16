@@ -2,7 +2,7 @@
 
 [English](cann_release_monitor.md) | [简体中文](cann_release_monitor_zh.md)
 
-`tools/cann_release/monitor.py` checks the CANN bulletins and download page
+`cann_release_automation/monitor.py` checks the CANN bulletins and download page
 every day, finds releases the repository has not covered yet, and verifies the
 OBS package set. The result is a JSON report; GitHub Actions uses it to open
 issues, and a maintainer comments `/release-cann` to start the image release
@@ -50,8 +50,8 @@ enabled, otherwise issue creation fails.
 ### Running locally
 
 ```bash
-pip install -r requirements.txt
-python3 tools/cann_release/monitor.py --check
+pip install -r cann_release_automation/requirements.txt
+python3 cann_release_automation/monitor.py --check
 ```
 
 The result goes to stdout; no output files are written. It is useful when
@@ -215,7 +215,7 @@ flowchart TD
 ```
 
 Timeouts, concurrency, retries, backoff and `unknown_budget` live in
-`tools/cann_release/release_profiles.json`; changing the policy does not
+`cann_release_automation/config/release_profiles.json`; changing the policy does not
 require code changes.
 
 ### Issue handling

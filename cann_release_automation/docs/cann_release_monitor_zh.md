@@ -2,7 +2,7 @@
 
 [English](cann_release_monitor.md) | [简体中文](cann_release_monitor_zh.md)
 
-`tools/cann_release/monitor.py` 每天检查 CANN 公告和下载页，找出仓库尚未发布的版本，并确认 OBS 上的软件包是否齐全。检查结果输出为 JSON，由 GitHub Actions 创建 issue；维护者在 issue 中评论 `/release-cann` 后，进入镜像发布流程。
+`cann_release_automation/monitor.py` 每天检查 CANN 公告和下载页，找出仓库尚未发布的版本，并确认 OBS 上的软件包是否齐全。检查结果输出为 JSON，由 GitHub Actions 创建 issue；维护者在 issue 中评论 `/release-cann` 后，进入镜像发布流程。
 
 ## 使用方式
 
@@ -34,8 +34,8 @@ issue 正文只在创建时写入，包含版本、公告时间、使用提示�
 ### 本地运行
 
 ```bash
-pip install -r requirements.txt
-python3 tools/cann_release/monitor.py --check
+pip install -r cann_release_automation/requirements.txt
+python3 cann_release_automation/monitor.py --check
 ```
 
 输出为 JSON，只打印到 stdout，不写输出文件；可用于排查版本未被发现的原因：
@@ -165,7 +165,7 @@ flowchart TD
     N -- 是 --> O[失败，不视为缺失]
 ```
 
-超时、并发、重试、退避和 `unknown_budget` 均在 `tools/cann_release/release_profiles.json` 中配置，修改配置不需要改动代码。
+超时、并发、重试、退避和 `unknown_budget` 均在 `cann_release_automation/config/release_profiles.json` 中配置，修改配置不需要改动代码。
 
 ### issue 处理
 

@@ -3,7 +3,7 @@
 
 Run from the repository root:
 
-    python3 tools/cann_release/monitor.py --check
+    python3 cann_release_automation/monitor.py --check
 
 Prints a JSON report with ``new_versions`` (uncovered, buildable stable/beta
 versions) and ``announced_not_buildable`` (announced, but OBS lacks part of
@@ -22,11 +22,11 @@ import sys
 
 import requests
 
-from availability import (AvailabilityUnknown, cann_url_prefix, check_files,
+from common.availability import (AvailabilityUnknown, cann_url_prefix, check_files,
                           current_chips, load_availability_policy, obs_base_url,
                           probe_settings, required_files, scan_beta,
                           version_sort_key, TEMPLATE_PY)
-from registry import (ARG_CANN_JSON, ARG_MANYLINUX_JSON, is_known,
+from common.registry import (ARG_CANN_JSON, ARG_MANYLINUX_JSON, is_known,
                       known_tokens)
 
 BULLETIN_LIST_URL = ("https://www.hiascend.com/ascendgateway/ascendservice/"
@@ -36,7 +36,7 @@ DOWNLOAD_INFO_URL = ("https://www.hiascend.com/ascendgateway/ascendservice/"
                      "cann/info/zh/0")
 DOWNLOAD_REFERER = ("https://www.hiascend.com/developer/download/community/"
                     "result?module=cann")
-PROFILES_JSON = "tools/cann_release/release_profiles.json"
+PROFILES_JSON = "cann_release_automation/config/release_profiles.json"
 
 _VERSION_PREFIX_RE = re.compile(r"^\s*CANN\s*", re.I)
 _OBS_DIR_RE = re.compile(r"/CANN(?:%20| )([^/]+)/")

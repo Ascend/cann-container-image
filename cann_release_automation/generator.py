@@ -3,7 +3,7 @@
 
 Run from the repository root:
 
-    python3 tools/cann_release/generator.py <version> [--link-id x.y.Tn] [--dry-run]
+    python3 cann_release_automation/generator.py <version> [--link-id x.y.Tn] [--dry-run]
 
 Pipeline: classify the version -> validate the beta link-id -> build the
 declared matrix -> probe OBS -> write the arg/publish registries, Dockerfiles,
@@ -19,14 +19,14 @@ import os
 import re
 import sys
 
-from availability import (TEMPLATE_PY, cann_url_prefix, check_files,
+from common.availability import (TEMPLATE_PY, cann_url_prefix, check_files,
                           obs_base_url, probe_settings, required_files)
-from docs import prepend_supported_tags, update_overview
-from matrix import build_matrix_entries, load_matrix, report_matrix_diff
-from registry import (ARG_CANN_JSON, ARG_MANYLINUX_JSON, PUBLISH_CANN_JSON,
+from generator_lib.docs import prepend_supported_tags, update_overview
+from generator_lib.matrix import build_matrix_entries, load_matrix, report_matrix_diff
+from common.registry import (ARG_CANN_JSON, ARG_MANYLINUX_JSON, PUBLISH_CANN_JSON,
                       PUBLISH_MANYLINUX_JSON, SUPPORTED_TAGS_MD, is_known,
                       known_tokens)
-from repo_files import (BATCH_CANN_YML, BATCH_MANYLINUX_YML, EXIT_COVERED,
+from generator_lib.repo_files import (BATCH_CANN_YML, BATCH_MANYLINUX_YML, EXIT_COVERED,
                         EXIT_DRIFT, EXIT_FORMAT, EXIT_POLICY, EXIT_UNAVAILABLE,
                         OPTION_PREFIX, PUSH_CANN_YML, PUSH_MANYLINUX_YML,
                         abort, dockerfile_paths, dump_json_lossless,
@@ -35,7 +35,7 @@ from repo_files import (BATCH_CANN_YML, BATCH_MANYLINUX_YML, EXIT_COVERED,
                         read_text, replace_release_entries,
                         render_dockerfiles)
 
-PROFILES_JSON = "tools/cann_release/release_profiles.json"
+PROFILES_JSON = "cann_release_automation/config/release_profiles.json"
 OVERVIEW_FILES = ("OVERVIEW.md", "OVERVIEW.zh.md")
 
 

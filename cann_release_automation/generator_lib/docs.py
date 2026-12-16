@@ -9,8 +9,8 @@ supported_tags.md gets a new section prepended before the newest version.
 import re
 import sys
 
-from registry import SUPPORTED_TAGS_MD
-from repo_files import (abort, EXIT_DRIFT, edit_text_lines, read_text,
+from common.registry import SUPPORTED_TAGS_MD
+from generator_lib.repo_files import (abort, EXIT_DRIFT, edit_text_lines, read_text,
                         read_text_raw, write_text)
 
 SUPPORTED_TAGS_ANCHOR = "### CANN "

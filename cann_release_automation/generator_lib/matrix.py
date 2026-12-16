@@ -7,9 +7,9 @@ difference against it is reported for review, never blocked.
 """
 import json
 
-from repo_files import abort, EXIT_DRIFT, EXIT_POLICY, read_text
+from generator_lib.repo_files import abort, EXIT_DRIFT, EXIT_POLICY, read_text
 
-MATRIX_JSON = "tools/cann_release/release_matrix.json"
+MATRIX_JSON = "cann_release_automation/config/release_matrix.json"
 
 
 def load_matrix():

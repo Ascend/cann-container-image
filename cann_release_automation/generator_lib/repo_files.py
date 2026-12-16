@@ -12,8 +12,8 @@ import os
 import re
 import sys
 
-from availability import TEMPLATE_PY, version_sort_key
-from registry import (ARG_CANN_JSON, ARG_MANYLINUX_JSON, PUBLISH_CANN_JSON,
+from common.availability import TEMPLATE_PY, version_sort_key
+from common.registry import (ARG_CANN_JSON, ARG_MANYLINUX_JSON, PUBLISH_CANN_JSON,
                       PUBLISH_MANYLINUX_JSON, WORKFLOW_FILES)
 
 EXIT_OK, EXIT_POLICY, EXIT_UNAVAILABLE, EXIT_COVERED, EXIT_DRIFT, EXIT_FORMAT = (

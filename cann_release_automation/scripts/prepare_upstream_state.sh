@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Align the worktree with upstream before generating release changes.
 #
-# Usage: tools/cann_release/prepare_upstream_state.sh <upstream-url> <ref> <branch>
+# Usage: cann_release_automation/scripts/prepare_upstream_state.sh <upstream-url> <ref> <branch>
 #
 # The release branch must sit on top of upstream's <ref> so the release PR
 # contains only the version change-set. Fetches <ref> with full history (the

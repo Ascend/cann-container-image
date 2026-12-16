@@ -5,6 +5,7 @@ name: release-cann-agent
 # uncovered version; the maintainer replies on that issue with
 #   /release-cann <version>              (stable)
 #   /release-cann <version> <x.y.Tn>     (beta, OBS link-id)
+# Add a trailing --force to overwrite an existing release-cann-<version> branch.
 # and this workflow generates the release change-set, gates it, and pushes a
 # release branch. It deliberately stops there: the branch sits on the upstream
 # base ref, and the maintainer opens the PR from the compare link posted back
@@ -22,6 +23,11 @@ on:
       link_id:
         description: 'OBS CANN x.y.Tn directory (beta only)'
         required: false
+      force:
+        description: 'Overwrite an existing release-cann-<version> branch'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -36,6 +42,8 @@ env:
 
 jobs:
   generate-release:
+    # author_association is only a cheap pre-filter; repository write access is
+    # verified through the collaborators API before checkout or any PAT use.
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'issue_comment' &&
@@ -51,23 +59,62 @@ jobs:
       ISSUE_TITLE: ${{ github.event.issue.title }}
       DISPATCH_VERSION: ${{ github.event.inputs.version }}
       DISPATCH_LINK_ID: ${{ github.event.inputs.link_id }}
+      DISPATCH_FORCE: ${{ github.event.inputs.force }}
       UPSTREAM_REPO: ${{ vars.RELEASE_UPSTREAM_REPO || 'Ascend/cann-container-image' }}
       UPSTREAM_REF: ${{ vars.RELEASE_UPSTREAM_REF || 'main' }}
       RELEASE_GIT_NAME: ${{ vars.RELEASE_GIT_NAME }}
       RELEASE_GIT_EMAIL: ${{ vars.RELEASE_GIT_EMAIL }}
     steps:
+      - name: Verify repository write access
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.event_name == 'issue_comment' && github.event.comment.user.login || github.actor }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ACTOR" ]; then
+            echo "::error::cannot determine the triggering user" >&2
+            exit 1
+          fi
+          if ! permission="$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$ACTOR/permission" --jq .permission)"; then
+            echo "::error::could not read repository permission for $ACTOR" >&2
+            exit 1
+          fi
+          case "$permission" in
+            admin|write)
+              echo "$ACTOR has $permission access to $GITHUB_REPOSITORY"
+              ;;
+            *)
+              echo "::error::$ACTOR has '$permission' access to $GITHUB_REPOSITORY; repository write access is required" >&2
+              exit 1
+              ;;
+          esac
+
       - name: Parse /release-cann trigger
         id: args
         run: |
           set -euo pipefail
+          force=false
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             version="$DISPATCH_VERSION"
             link_id="$DISPATCH_LINK_ID"
+            force="${DISPATCH_FORCE:-false}"
           else
             words=( $COMMENT_BODY )
             [ "${words[0]:-}" = "/release-cann" ] || exit 1
-            version="${words[1]:-}"
-            link_id="${words[2]:-}"
+            args=("${words[@]:1}")
+            if [ "${#args[@]}" -gt 0 ]; then
+              last=$((${#args[@]} - 1))
+              if [ "${args[$last]:-}" = "--force" ]; then
+                force=true
+                args=("${args[@]:0:$last}")
+              fi
+            fi
+            if [ "${#args[@]}" -lt 1 ] || [ "${#args[@]}" -gt 2 ]; then
+              echo "usage: /release-cann <version> [x.y.Tn] [--force]" >&2
+              exit 1
+            fi
+            version="${args[0]:-}"
+            link_id="${args[1]:-}"
             # A trigger comment must target the version its issue tracks.
             title_version="${ISSUE_TITLE#New CANN release detected: }"
             if [ "$version" != "$title_version" ]; then
@@ -94,7 +141,20 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "link_id=$link_id" >> "$GITHUB_OUTPUT"
+          echo "force=$force" >> "$GITHUB_OUTPUT"
           echo "branch=release-cann-$version" >> "$GITHUB_OUTPUT"
+
+      - name: Refuse to overwrite an existing release branch
+        if: ${{ steps.args.outputs.force != 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ steps.args.outputs.branch }}
+        run: |
+          set -euo pipefail
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BRANCH" >/dev/null 2>&1; then
+            echo "::error::branch $BRANCH already exists; refusing to overwrite. Delete it or re-run with --force." >&2
+            exit 1
+          fi
 
       - uses: actions/checkout@v4
         with:
@@ -113,7 +173,7 @@ jobs:
           python-version: '3.11'
 
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r cann_release_automation/requirements.txt
 
       - name: Preflight - push token can touch workflow files
         env:
@@ -130,7 +190,7 @@ jobs:
           BRANCH: ${{ steps.args.outputs.branch }}
         run: |
           set -euo pipefail
-          bash tools/cann_release/prepare_upstream_state.sh \
+          bash cann_release_automation/scripts/prepare_upstream_state.sh \
             "https://github.com/$UPSTREAM_REPO.git" "$UPSTREAM_REF" "$BRANCH"
 
       - name: Generate the release change-set
@@ -141,7 +201,7 @@ jobs:
           set -euo pipefail
           gen_args=("$VERSION")
           [ -n "$LINK_ID" ] && gen_args+=(--link-id "$LINK_ID")
-          python3 tools/cann_release/generator.py "${gen_args[@]}" \
+          python3 cann_release_automation/generator.py "${gen_args[@]}" \
             | tee /tmp/gen.log
 
       - name: Gate - stage only release-owned paths
@@ -186,9 +246,9 @@ jobs:
           VERSION: ${{ steps.args.outputs.version }}
         run: |
           set -euo pipefail
-          PYTHONPATH=tools/cann_release python3 - "$VERSION" <<'PY'
+          PYTHONPATH=cann_release_automation python3 - "$VERSION" <<'PY'
           import sys
-          from registry import is_known, known_tokens
+          from common.registry import is_known, known_tokens
           version = sys.argv[1]
           if not is_known(version, known_tokens()):
               sys.exit(f"{version} still not covered after generation")
@@ -201,15 +261,20 @@ jobs:
           VERSION: ${{ steps.args.outputs.version }}
           LINK_ID: ${{ steps.args.outputs.link_id }}
           BRANCH: ${{ steps.args.outputs.branch }}
+          FORCE: ${{ steps.args.outputs.force }}
         run: |
           set -euo pipefail
           git config user.name "${RELEASE_GIT_NAME:-$GITHUB_ACTOR}"
           git config user.email "${RELEASE_GIT_EMAIL:-$GITHUB_ACTOR@users.noreply.github.com}"
           git commit -s -m "Add CANN $VERSION images" -m \
-          "Generated by tools/cann_release/generator.py${LINK_ID:+ with OBS link-id $LINK_ID}
+          "Generated by cann_release_automation/generator.py${LINK_ID:+ with OBS link-id $LINK_ID}
           on top of $UPSTREAM_REPO@$UPSTREAM_REF, from the /release-cann trigger in
           run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID."
-          git push -f origin "$BRANCH"
+          if [ "$FORCE" = "true" ]; then
+            git push --force origin "$BRANCH"
+          else
+            git push --force-with-lease="refs/heads/$BRANCH:" origin "$BRANCH"
+          fi
 
           base="$(git rev-parse "$BRANCH^")"
           compare="$GITHUB_SERVER_URL/$UPSTREAM_REPO/compare/$UPSTREAM_REF...$GITHUB_REPOSITORY_OWNER:$BRANCH?expand=1&draft=1"

@@ -22,12 +22,12 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r cann_release_automation/requirements.txt
       - name: Check for new CANN releases
         id: check
         run: |
           set -euo pipefail
-          python3 tools/cann_release/monitor.py --check > /tmp/report.json
+          python3 cann_release_automation/monitor.py --check > /tmp/report.json
           cat /tmp/report.json
       - name: Open one notification issue per version
         env:

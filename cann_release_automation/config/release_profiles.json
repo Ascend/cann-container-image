@@ -1,7 +1,7 @@
 {
   "comment": [
     "Naming and probing policy for the CANN release automation.",
-    "The matrix itself is in release_matrix.json; see docs/release_generator.md."
+    "The matrix itself is in release_matrix.json; see cann_release_automation/docs/release_generator.md."
   ],
   "kinds": [
     {"kind": "beta", "pattern": "^\\d+\\.\\d+\\.\\d+-beta\\.\\d+$"},
@@ -28,7 +28,7 @@
     "probe": {
       "comment": [
         "Unknown answers are retried with backoff; only a value that stays",
-        "unknown is an error. See docs/cann_release_monitor.md."
+        "unknown is an error. See cann_release_automation/docs/cann_release_monitor.md."
       ],
       "timeout_seconds": 30,
       "workers": 4,

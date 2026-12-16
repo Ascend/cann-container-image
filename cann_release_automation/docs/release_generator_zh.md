@@ -2,7 +2,7 @@
 
 [English](release_generator.md) | [简体中文](release_generator_zh.md)
 
-`tools/cann_release/generator.py` 接收一个 CANN 版本，按 `release_matrix.json` 生成发布变更集：构建参数文件、Dockerfile、发布登记、四个 build/push 工作流的选项、`supported_tags.md` 和 OVERVIEW 文档块。`release_cann_agent.yml` 由 issue 评论触发，运行生成器、校验暂存内容并推送发布分支；打开 PR 仍由维护者完成。
+`cann_release_automation/generator.py` 接收一个 CANN 版本，按 `release_matrix.json` 生成发布变更集：构建参数文件、Dockerfile、发布登记、四个 build/push 工作流的选项、`supported_tags.md` 和 OVERVIEW 文档块。`release_cann_agent.yml` 由 issue 评论触发，运行生成器、校验暂存内容并推送发布分支；打开 PR 仍由维护者完成。
 
 ## 使用方式
 
@@ -11,22 +11,23 @@
 在版本通知 issue 下评论：
 
 ```
-/release-cann <version>              # 正式版
-/release-cann <version> <x.y.Tn>     # beta
+/release-cann <version>                      # 正式版
+/release-cann <version> <x.y.Tn>             # beta
+/release-cann <version> [x.y.Tn] --force     # 覆盖已有分支
 ```
 
-评论需要同时满足以下条件：位于标题为 `New CANN release detected: <version>` 的 issue 下；评论者具有仓库写权限（OWNER / MEMBER / COLLABORATOR）；评论中的版本与 issue 标题一致；版本号和 link-id 通过正则校验。
+评论需要同时满足以下条件：位于标题为 `New CANN release detected: <version>` 的 issue 下；评论者经 GitHub collaborators API 校验具有仓库写权限（`permission` 为 `admin` 或 `write`；`author_association` 仅作预筛）；评论中的版本与 issue 标题一致；版本号和 link-id 通过正则校验。
 
-`workflow_dispatch` 提供 `version` 和 `link_id` 两个输入，可绕过评论守卫，用于演练。
+`workflow_dispatch` 提供 `version`、`link_id` 和 `force` 三个输入，可绕过评论守卫，用于演练；触发者仍需具有仓库写权限。
 
-工作流会生成 `release-cann-<version>` 分支并回帖 `compare` 链接。PR 由维护者从该链接打开，工作流不自动创建 PR。
+工作流会生成 `release-cann-<version>` 分支并回帖 `compare` 链接。分支已存在时默认停止，除非显式传入 `--force`（`workflow_dispatch` 用 `force: true`）。未强制覆盖时，推送使用 `--force-with-lease`，运行期间被别人创建的同名分支也会让推送失败。PR 由维护者从该链接打开，工作流不自动创建 PR。
 
 ### 本地运行与试运行
 
 在仓库根目录运行：
 
 ```
-python3 tools/cann_release/generator.py <version> [--link-id <x.y.Tn>]
+python3 cann_release_automation/generator.py <version> [--link-id <x.y.Tn>]
 ```
 
 beta 版本需要传入 OBS 的 `x.y.Tn` 目录；正式版不能传。加上 `--dry-run` 只校验版本、构建矩阵、探测 OBS 并打印 tag 和将要修改的文件，不写入工作区，可用于评审矩阵变更或新增芯片。
@@ -61,7 +62,7 @@ flowchart TD
 
 ### 发布矩阵
 
-`tools/cann_release/release_matrix.json` 定义一次发布包含哪些组合：
+`cann_release_automation/config/release_matrix.json` 定义一次发布包含哪些组合：
 
 ```jsonc
 {
@@ -104,7 +105,7 @@ flowchart TD
 
 标记之外可以自由修改。标记内由生成器写入发布语句、LATEST 标题、简介、表格和注释，并使用各语言自己的措辞和分隔符（`toolkit, ops, nnal` 与 `toolkit、ops、nnal`）。生成器还会更新 tag 命名示例行，以及 quick-start 中芯片注释和 `CANN_TAG=` 的版本引用，避免正文落后于 LATEST 块。
 
-`tools/cann_release/release_profiles.json` 提供 `docs.mode`：`block` 重写标记块（默认）；`skip` 完全不动文档，适用于文档正在大改的时期，生成器会报告已跳过。
+`cann_release_automation/config/release_profiles.json` 提供 `docs.mode`：`block` 重写标记块（默认）；`skip` 完全不动文档，适用于文档正在大改的时期，生成器会报告已跳过。
 
 ### 提交与推送
 

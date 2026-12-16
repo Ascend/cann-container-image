@@ -2,7 +2,7 @@
 
 [English](release_generator.md) | [简体中文](release_generator_zh.md)
 
-`tools/cann_release/generator.py` takes a CANN version and builds the release
+`cann_release_automation/generator.py` takes a CANN version and builds the release
 change-set from `release_matrix.json`: build arg files, Dockerfiles, publish
 registries, option lists in the four build/push workflows, `supported_tags.md`,
 and the OVERVIEW blocks. `release_cann_agent.yml` runs the generator from an
@@ -16,28 +16,34 @@ maintainer opens the PR.
 Comment on the version notification issue:
 
 ```
-/release-cann <version>              # stable
-/release-cann <version> <x.y.Tn>     # beta
+/release-cann <version>                      # stable
+/release-cann <version> <x.y.Tn>             # beta
+/release-cann <version> [x.y.Tn] --force     # overwrite an existing branch
 ```
 
 The comment is accepted only when all of the following hold: the issue title is
-`New CANN release detected: <version>`, the commenter has write access to the
-repository (OWNER, MEMBER or COLLABORATOR), the version equals the issue
-title's version, and both the version and link-id pass their regexes.
+`New CANN release detected: <version>`, the commenter has repository write
+access verified through the GitHub collaborators API (`permission` is `admin` or
+`write`; `author_association` is only a pre-filter), the version equals the
+issue title's version, and both the version and link-id pass their regexes.
 
-`workflow_dispatch` provides `version` and `link_id` inputs and bypasses the
-comment guard for rehearsals.
+`workflow_dispatch` provides `version`, `link_id` and `force` inputs and
+bypasses the comment guard for rehearsals; the triggering actor must still have
+repository write access.
 
 The workflow creates a `release-cann-<version>` branch and replies with a
-`compare` link. The maintainer opens the PR from that link; the workflow does
-not open it automatically.
+`compare` link. If the branch already exists, the run stops unless `--force`
+(or `force: true` for `workflow_dispatch`) is given. Without `--force`, the
+push uses `--force-with-lease`, so a branch created during the run also blocks
+the push. The maintainer opens the PR from that link; the workflow does not
+open it automatically.
 
 ### Local runs and dry run
 
 Run from the repository root:
 
 ```
-python3 tools/cann_release/generator.py <version> [--link-id <x.y.Tn>]
+python3 cann_release_automation/generator.py <version> [--link-id <x.y.Tn>]
 ```
 
 Beta versions require the OBS `x.y.Tn` directory; stable versions must not
@@ -83,7 +89,7 @@ The generator updates:
 
 ### Release matrix
 
-`tools/cann_release/release_matrix.json` defines what a release contains:
+`cann_release_automation/config/release_matrix.json` defines what a release contains:
 
 ```jsonc
 {
@@ -139,7 +145,7 @@ using each document's own wording and separators (`toolkit, ops, nnal` vs
 version references in the quick-start chip comments and `CANN_TAG=` samples so
 the prose cannot lag behind the LATEST block.
 
-`tools/cann_release/release_profiles.json` provides `docs.mode`: `block`
+`cann_release_automation/config/release_profiles.json` provides `docs.mode`: `block`
 rewrites the marker blocks (default); `skip` leaves the docs untouched, which is
 useful during a documentation rewrite. The generator reports when it skips.
 
