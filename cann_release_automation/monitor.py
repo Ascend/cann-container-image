@@ -69,9 +69,11 @@ def fetch_bulletin_versions(session):
     versions = {}
     page = 1
     while True:
+        # The gateway ignores pageNum and honors pageSize, so ask for a
+        # full page; the stop conditions below still guard the loop.
         resp = session.get(BULLETIN_LIST_URL, params={
             "productName": "CANN", "bulletinsType": 0, "versionType": 0,
-            "lang": "zh", "pageNum": page, "pageSize": 50,
+            "lang": "zh", "pageNum": page, "pageSize": 200,
         }, timeout=30)
         if resp.status_code != 200:
             raise BulletinAPIError(
@@ -96,7 +98,12 @@ def extract_obs_dir(package_list):
     """Official OBS directory (CANN x.y.Tn) from the page's download URLs."""
     dirs = set()
     for package in package_list or []:
-        match = _OBS_DIR_RE.search(package.get("downloadUrl") or "")
+        if not isinstance(package, dict):
+            continue
+        url = package.get("downloadUrl")
+        if not isinstance(url, str):
+            continue
+        match = _OBS_DIR_RE.search(url)
         if match:
             dirs.add(match.group(1))
     t_dirs = sorted(d for d in dirs if _OBS_T_DIR_RE.match(d))
@@ -167,9 +174,16 @@ def candidate_versions(bulletins, tokens):
     second catches a lower-numbered release published later. Skipped history
     stays quiet under both.
     """
+    if not tokens:
+        # known_tokens() tolerates missing registry files; an empty set means
+        # history cannot be told apart from news, so refuse instead of
+        # reporting every uncovered bulletin version.
+        raise BulletinAPIError(
+            "the repository registry returned no known versions; refusing "
+            "to judge freshness")
     floor = publish_floor(bulletins, tokens)
     newest = newest_covered(bulletins, tokens)
-    if tokens and newest is None:
+    if newest is None:
         # No covered version in the payload means freshness cannot be judged;
         # "report everything" would resurface skipped history, so refuse.
         raise BulletinAPIError(

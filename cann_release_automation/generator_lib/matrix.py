@@ -5,15 +5,20 @@ The cartesian product comes from release_matrix.json - that is the intent.
 The previous release only supplies entry ordering and formatting, and the
 difference against it is reported for review, never blocked.
 """
-from common.matrix import MATRIX_JSON, MatrixError, read_matrix
+from common.matrix import MATRIX_JSON, MatrixError, read_matrix, validate_matrix
 from generator_lib.repo_files import abort, EXIT_DRIFT, EXIT_POLICY
 
 
 def load_matrix():
     try:
-        return read_matrix()
+        matrix = read_matrix()
     except MatrixError as exc:
         abort(EXIT_POLICY, str(exc))
+    try:
+        validate_matrix(matrix)
+    except MatrixError as exc:
+        abort(EXIT_DRIFT, str(exc))
+    return matrix
 
 
 def tag_for(family, version, chip, os_name, os_version, py_version):
