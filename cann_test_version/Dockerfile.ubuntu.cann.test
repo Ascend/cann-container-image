@@ -6,7 +6,7 @@ FROM swr.cn-southwest-2.myhuaweicloud.com/base_image/os/ubuntu:${OS_VERSION} AS 
 ARG PY_VERSION=3.12.13
 ENV PATH=/usr/local/python${PY_VERSION}/bin:${PATH}
 
-RUN apt-get update \
+RUN apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update \
     && DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
         apt-transport-https \
         ca-certificates \
@@ -49,7 +49,7 @@ FROM python-installer AS cann-installer
 
 ARG TARGETPLATFORM
 
-RUN apt-get update && apt-get install --no-install-recommends -y \
+RUN apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update && apt-get install --no-install-recommends -y \
         git \
         wget \
         gcc \
@@ -181,7 +181,7 @@ ENV ATB_CXX_ABI=1
 
 SHELL [ "/bin/bash", "-c" ]
 
-RUN apt-get update \
+RUN apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update \
     && DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
         apt-transport-https \
         ca-certificates \
@@ -207,7 +207,7 @@ RUN apt-get update \
 
 # Note: Install URMA (unified bus) dependency packages for 950 chip on arm64, since 950 NPU requires URMA driver support
 RUN if [ "${TARGETPLATFORM}" = "linux/arm64" ] && [ "${SOC_VERSION}" = "950" ]; then \
-        apt-get update && \
+        apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update && \
         apt-get install -y --no-install-recommends libnl-3-dev libnl-genl-3-dev && \
         wget --quiet https://mirrors.huaweicloud.com/ascend/archive/deb/unifiedbus/common/umdk-urma-26.06.0-B016.glibc217.aarch64.deb.tar.gz -O /tmp/umdk-urma.tar.gz && \
         mkdir /tmp/umdk_pkgs && \
