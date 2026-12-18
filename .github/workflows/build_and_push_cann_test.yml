@@ -90,6 +90,7 @@ on:
 jobs:
   build-push-digest:
     name: build ${{ inputs.cann_tag }} (${{ matrix.arch }})
+    timeout-minutes: 45
     runs-on: ${{ matrix.runner }}
     container:
       image: swr.cn-southwest-2.myhuaweicloud.com/base_image/ascend-ci/vllm-ascend/act-environments-ubuntu:act-22.04
@@ -158,6 +159,8 @@ jobs:
             --build-arg SOC_VERSION=${{ inputs.soc }} \
             --build-arg CANN_SHORT_VERSION=${{ steps.cann.outputs.short_version }} \
             --provenance=false \
+            --cache-from type=registry,ref=swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:buildcache-${{ inputs.cann_tag }}-${{ matrix.arch }} \
+            --cache-to type=registry,ref=swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:buildcache-${{ inputs.cann_tag }}-${{ matrix.arch }},mode=max \
             --metadata-file /tmp/build-metadata.json \
             --output "type=image,name=swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann,push-by-digest=true,name-canonical=true,push=true,oci-mediatypes=false" \
             .
@@ -186,6 +189,7 @@ jobs:
 
   push-image:
     name: manifest ${{ inputs.cann_tag }}
+    timeout-minutes: 30
     runs-on: linux-amd64-cpu-4
     container:
       image: swr.cn-southwest-2.myhuaweicloud.com/base_image/ascend-ci/vllm-ascend/act-environments-ubuntu:act-22.04

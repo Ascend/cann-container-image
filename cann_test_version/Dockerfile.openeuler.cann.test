@@ -97,7 +97,10 @@ RUN ARCH=$(case "${TARGETPLATFORM}" in \
     echo "package version: ${CANN_PKG_VERSION}" && \
     fetch_pkg() { \
         url="${CANN_BASE_URL}/Ascend-cann-$1_${CANN_PKG_VERSION}_linux-${ARCH}.run"; \
-        if wget --quiet "${url}" -O "$2"; then echo "downloaded ${url}"; return 0; fi; \
+        if curl -fL --retry 3 --retry-delay 5 --connect-timeout 30 \
+            --speed-limit 5000000 --speed-time 60 \
+            -H "Referer: https://www.hiascend.com/" \
+            -o "$2" "${url}"; then echo "downloaded ${url}"; return 0; fi; \
         rm -f "$2"; \
         echo "failed to download package: $1"; \
         return 1; \
