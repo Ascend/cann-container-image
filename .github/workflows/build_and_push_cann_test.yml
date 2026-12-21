@@ -186,6 +186,10 @@ jobs:
             digest=$(jq -r '.["containerimage.name"] // empty' /tmp/build-metadata.json)
             digest="${digest#*@}"
           fi
+          if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "ERROR: invalid digest from build metadata: '$digest'" >&2
+            exit 1
+          fi
           echo "digest=${digest}" >> "$GITHUB_OUTPUT"
 
       - name: Export digest
@@ -223,6 +227,24 @@ jobs:
           pattern: digests-${{ inputs.cann_tag }}-*
           merge-multiple: true
 
+      - name: Validate digests
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=("$RUNNER_TEMP"/digests/*)
+          if [ "${#files[@]}" -ne 2 ]; then
+            echo "ERROR: expected 2 digest files, got ${#files[@]}" >&2
+            exit 1
+          fi
+          for f in "${files[@]}"; do
+            name=$(basename "$f")
+            if ! [[ "$name" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "ERROR: invalid digest file name: '$name'" >&2
+              exit 1
+            fi
+          done
+          echo "digest files OK: ${#files[@]}"
+
       - name: Login to Huawei Cloud SWR (cn-north-12)
         env:
           HW_USERNAME_DAILY: ${{ secrets.HW_USERNAME_DAILY }}
@@ -235,3 +257,16 @@ jobs:
           cd "$RUNNER_TEMP/digests"
           docker buildx imagetools create -t swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:${{ inputs.cann_tag }} \
             $(printf 'swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann@sha256:%s ' *)
+
+      - name: Verify manifest architectures
+        run: |
+          set -euo pipefail
+          archs=$(docker buildx imagetools inspect \
+            -t swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:${{ inputs.cann_tag }} \
+            --format '{{range .Manifests}}{{.Platform.Architecture}} {{end}}' \
+            | tr ' ' '\n' | sort -u | paste -sd, -)
+          if [ "$archs" != "amd64,arm64" ]; then
+            echo "ERROR: unexpected manifest architectures: '$archs'" >&2
+            exit 1
+          fi
+          echo "manifest OK: $archs"
