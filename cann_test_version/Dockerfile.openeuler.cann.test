@@ -6,7 +6,16 @@ FROM swr.cn-southwest-2.myhuaweicloud.com/base_image/os/openeuler:${OS_VERSION} 
 ARG PY_VERSION=3.12.13
 ENV PATH=/usr/local/python${PY_VERSION}/bin:${PATH}
 
-RUN yum update -y && \
+RUN set -eux; \
+    for i in 1 2 3; do \
+        yum clean all >/dev/null 2>&1 || true; \
+        if yum -y update; then break; fi; \
+        sleep 10; \
+        if [ "$i" = "3" ]; then \
+            echo "WARN: yum update failed after retries, disabling 'update' repo"; \
+            echo "disablerepo=update" >> /etc/dnf/dnf.conf; \
+        fi; \
+    done && \
     yum install -y \
         gcc \
         gcc-c++ \
@@ -51,7 +60,16 @@ FROM python-installer AS cann-installer
 
 ARG TARGETPLATFORM
 
-RUN yum update -y && \
+RUN set -eux; \
+    for i in 1 2 3; do \
+        yum clean all >/dev/null 2>&1 || true; \
+        if yum -y update; then break; fi; \
+        sleep 10; \
+        if [ "$i" = "3" ]; then \
+            echo "WARN: yum update failed after retries, disabling 'update' repo"; \
+            echo "disablerepo=update" >> /etc/dnf/dnf.conf; \
+        fi; \
+    done && \
     yum install -y \
         unzip \
         pciutils \
@@ -175,7 +193,16 @@ ENV ATB_CXX_ABI=1
 
 SHELL [ "/bin/bash", "-c" ]
 
-RUN yum update -y && \
+RUN set -eux; \
+    for i in 1 2 3; do \
+        yum clean all >/dev/null 2>&1 || true; \
+        if yum -y update; then break; fi; \
+        sleep 10; \
+        if [ "$i" = "3" ]; then \
+            echo "WARN: yum update failed after retries, disabling 'update' repo"; \
+            echo "disablerepo=update" >> /etc/dnf/dnf.conf; \
+        fi; \
+    done && \
     yum install -y \
         ca-certificates \
         bash \
