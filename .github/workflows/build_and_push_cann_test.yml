@@ -263,7 +263,7 @@ jobs:
         run: |
           set -eu
           archs=$(docker buildx imagetools inspect \
-            -t swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:${{ inputs.cann_tag }} \
+            swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:${{ inputs.cann_tag }} \
             --format '{{range .Manifests}}{{.Platform.Architecture}} {{end}}' \
             | tr ' ' '\n' | sort -u | paste -sd, -)
           if [ "$archs" != "amd64,arm64" ]; then
