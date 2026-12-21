@@ -133,7 +133,6 @@ jobs:
           echo "short_version=${SHORT_VERSION}" >> $GITHUB_OUTPUT
 
       - name: Warm up base image metadata
-        continue-on-error: true
         run: |
           case "${{ inputs.dockerfile }}" in
             *openeuler*) BASE_IMAGE="swr.cn-southwest-2.myhuaweicloud.com/base_image/os/openeuler:${{ inputs.os_version }}" ;;
@@ -147,7 +146,8 @@ jobs:
             echo "base image metadata unavailable (attempt $i/3), retrying"
             sleep 15
           done
-          echo "WARN: base image metadata still unavailable, continuing"
+          echo "ERROR: base image metadata still unavailable: $BASE_IMAGE" >&2
+          exit 1
 
       - name: Build (PR check, no push)
         if: ${{ !inputs.push }}

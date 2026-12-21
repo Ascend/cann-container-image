@@ -8,13 +8,11 @@ ENV PATH=/usr/local/python${PY_VERSION}/bin:${PATH}
 
 RUN set -eux; \
     for i in 1 2 3; do \
-        yum clean all >/dev/null 2>&1 || true; \
-        if yum -y update; then break; fi; \
+        yum clean all || true; \
+        if yum --setopt=metadata_expire=0 --setopt=timeout=60 --setopt=retries=3 -y makecache && \
+           yum --setopt=timeout=60 --setopt=retries=3 -y update; then break; fi; \
+        if [ "$i" = "3" ]; then echo "ERROR: yum update failed after 3 attempts" >&2; exit 1; fi; \
         sleep 10; \
-        if [ "$i" = "3" ]; then \
-            echo "WARN: yum update failed after retries, disabling 'update' repo"; \
-            echo "disablerepo=update" >> /etc/dnf/dnf.conf; \
-        fi; \
     done && \
     yum install -y \
         gcc \
@@ -62,13 +60,11 @@ ARG TARGETPLATFORM
 
 RUN set -eux; \
     for i in 1 2 3; do \
-        yum clean all >/dev/null 2>&1 || true; \
-        if yum -y update; then break; fi; \
+        yum clean all || true; \
+        if yum --setopt=metadata_expire=0 --setopt=timeout=60 --setopt=retries=3 -y makecache && \
+           yum --setopt=timeout=60 --setopt=retries=3 -y update; then break; fi; \
+        if [ "$i" = "3" ]; then echo "ERROR: yum update failed after 3 attempts" >&2; exit 1; fi; \
         sleep 10; \
-        if [ "$i" = "3" ]; then \
-            echo "WARN: yum update failed after retries, disabling 'update' repo"; \
-            echo "disablerepo=update" >> /etc/dnf/dnf.conf; \
-        fi; \
     done && \
     yum install -y \
         unzip \
@@ -195,13 +191,11 @@ SHELL [ "/bin/bash", "-c" ]
 
 RUN set -eux; \
     for i in 1 2 3; do \
-        yum clean all >/dev/null 2>&1 || true; \
-        if yum -y update; then break; fi; \
+        yum clean all || true; \
+        if yum --setopt=metadata_expire=0 --setopt=timeout=60 --setopt=retries=3 -y makecache && \
+           yum --setopt=timeout=60 --setopt=retries=3 -y update; then break; fi; \
+        if [ "$i" = "3" ]; then echo "ERROR: yum update failed after 3 attempts" >&2; exit 1; fi; \
         sleep 10; \
-        if [ "$i" = "3" ]; then \
-            echo "WARN: yum update failed after retries, disabling 'update' repo"; \
-            echo "disablerepo=update" >> /etc/dnf/dnf.conf; \
-        fi; \
     done && \
     yum install -y \
         ca-certificates \
