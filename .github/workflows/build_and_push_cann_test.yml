@@ -262,10 +262,11 @@ jobs:
       - name: Verify manifest architectures
         run: |
           set -eu
-          archs=$(docker buildx imagetools inspect \
+          archs=$(docker buildx imagetools inspect --raw \
             swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:${{ inputs.cann_tag }} \
-            --format '{{range .Manifests}}{{.Platform.Architecture}} {{end}}' \
-            | tr ' ' '\n' | sort -u | paste -sd, -)
+            | grep -o '"architecture": *"[^"]*"' \
+            | sed -E 's/.*"([^"]*)"$/\1/' \
+            | sort -u | paste -sd, -)
           if [ "$archs" != "amd64,arm64" ]; then
             echo "ERROR: unexpected manifest architectures: '$archs'" >&2
             exit 1
