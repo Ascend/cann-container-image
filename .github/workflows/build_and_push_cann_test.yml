@@ -186,7 +186,7 @@ jobs:
             digest=$(jq -r '.["containerimage.name"] // empty' /tmp/build-metadata.json)
             digest="${digest#*@}"
           fi
-          if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+          if ! printf '%s' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
             echo "ERROR: invalid digest from build metadata: '$digest'" >&2
             exit 1
           fi
@@ -229,21 +229,22 @@ jobs:
 
       - name: Validate digests
         run: |
-          set -euo pipefail
-          shopt -s nullglob
-          files=("$RUNNER_TEMP"/digests/*)
-          if [ "${#files[@]}" -ne 2 ]; then
-            echo "ERROR: expected 2 digest files, got ${#files[@]}" >&2
-            exit 1
-          fi
-          for f in "${files[@]}"; do
+          set -eu
+          count=0
+          for f in "$RUNNER_TEMP"/digests/*; do
+            [ -e "$f" ] || continue
+            count=$((count + 1))
             name=$(basename "$f")
-            if ! [[ "$name" =~ ^[0-9a-f]{64}$ ]]; then
+            if ! printf '%s' "$name" | grep -Eq '^[0-9a-f]{64}$'; then
               echo "ERROR: invalid digest file name: '$name'" >&2
               exit 1
             fi
           done
-          echo "digest files OK: ${#files[@]}"
+          if [ "$count" -ne 2 ]; then
+            echo "ERROR: expected 2 digest files, got $count" >&2
+            exit 1
+          fi
+          echo "digest files OK: $count"
 
       - name: Login to Huawei Cloud SWR (cn-north-12)
         env:
@@ -260,7 +261,7 @@ jobs:
 
       - name: Verify manifest architectures
         run: |
-          set -euo pipefail
+          set -eu
           archs=$(docker buildx imagetools inspect \
             -t swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:${{ inputs.cann_tag }} \
             --format '{{range .Manifests}}{{.Platform.Architecture}} {{end}}' \
