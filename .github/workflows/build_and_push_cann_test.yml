@@ -60,12 +60,12 @@ on:
         description: 'CANN version'
         required: true
         type: string
+        default: '9.1.0-20260731131545'
       cann_run_base_url:
         description: 'Optional run package directory override (the directory that contains <arch>-linux); empty uses the CANN_BVERSION layout'
         required: false
         type: string
         default: ''
-        default: '9.1.0-20260731131545'
       py_version:
         description: 'Python version'
         required: true
