@@ -72,6 +72,9 @@ RUN pip install --no-cache-dir \
 
 ARG CANN_VERSION=9.1.0-20260731131545
 ARG SOC_VERSION=A3
+# Optional: override the run package directory (the directory that contains <arch>-linux).
+# Empty keeps the default CANN_BVERSION/CANN <CANN_VERSION>/run layout.
+ARG CANN_RUN_BASE_URL=""
 # Note: Get the download link according to ARCH and download the installation package
 # Note: The package version in the file name may differ from the version directory name
 # (e.g. directory 9.3.0-xxx but packages 9.3.0.P009), so resolve it by probing and OBS listing
@@ -82,7 +85,9 @@ RUN ARCH=$(case "${TARGETPLATFORM}" in \
     esac) && \
     CANN_SHORT=$(echo "${CANN_VERSION}" | grep -oE '[0-9]+(\.[0-9]+)+' | head -1 | cut -d'.' -f1-3) && echo $CANN_SHORT && \
     CANN_FULL="${CANN_VERSION%%-*}" && echo $CANN_FULL && \
-    CANN_BASE_URL=https://ascend-cann-open.obs.cn-north-4.myhuaweicloud.com/CANN_BVERSION/CANN%20${CANN_VERSION}/run/${ARCH}-linux && \
+    CANN_RUN_BASE_URL="${CANN_RUN_BASE_URL:-https://ascend-cann-open.obs.cn-north-4.myhuaweicloud.com/CANN_BVERSION/CANN%20${CANN_VERSION}/run}" && \
+    CANN_BASE_URL="${CANN_RUN_BASE_URL}/${ARCH}-linux" && \
+    CANN_BASE_KEY="${CANN_BASE_URL#https://ascend-cann-open.obs.cn-north-4.myhuaweicloud.com/}" && \
     CANN_PKG_VERSION="" && \
     for ver in "${CANN_FULL}" "${CANN_SHORT}"; do \
         if wget --quiet --spider "${CANN_BASE_URL}/Ascend-cann-toolkit_${ver}_linux-${ARCH}.run"; then \
@@ -90,7 +95,7 @@ RUN ARCH=$(case "${TARGETPLATFORM}" in \
         fi; \
     done && \
     if [ -z "${CANN_PKG_VERSION}" ]; then \
-        CANN_LISTING=$(wget --quiet -O - "https://ascend-cann-open.obs.cn-north-4.myhuaweicloud.com/?prefix=CANN_BVERSION/CANN%20${CANN_VERSION}/run/${ARCH}-linux/Ascend-cann-toolkit_&max-keys=1000"); \
+        CANN_LISTING=$(wget --quiet -O - "https://ascend-cann-open.obs.cn-north-4.myhuaweicloud.com/?prefix=${CANN_BASE_KEY}/Ascend-cann-toolkit_&max-keys=1000"); \
         CANN_PKG_VERSION=$(echo "${CANN_LISTING}" | grep -oE "Ascend-cann-toolkit_[^<\"]+_linux-${ARCH}\.run" | head -1 | sed -E "s/^Ascend-cann-toolkit_(.*)_linux-${ARCH}\.run$/\1/"); \
     fi && \
     if [ -z "${CANN_PKG_VERSION}" ]; then echo "failed to resolve CANN package version"; exit 1; fi && \
