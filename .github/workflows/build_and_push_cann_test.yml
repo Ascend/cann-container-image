@@ -11,6 +11,11 @@ on:
         description: 'CANN version'
         required: true
         type: string
+      cann_run_base_url:
+        description: 'Optional run package directory override (the directory that contains <arch>-linux); empty uses the CANN_BVERSION layout'
+        required: false
+        type: string
+        default: ''
       py_version:
         description: 'Python version'
         required: true
@@ -55,6 +60,11 @@ on:
         description: 'CANN version'
         required: true
         type: string
+      cann_run_base_url:
+        description: 'Optional run package directory override (the directory that contains <arch>-linux); empty uses the CANN_BVERSION layout'
+        required: false
+        type: string
+        default: ''
         default: '9.1.0-20260731131545'
       py_version:
         description: 'Python version'
@@ -140,6 +150,7 @@ jobs:
             --build-arg OS_VERSION=${{ inputs.os_version }} \
             --build-arg PY_VERSION=${{ inputs.py_version }} \
             --build-arg CANN_VERSION=${{ inputs.cann_version }} \
+            --build-arg CANN_RUN_BASE_URL=${{ inputs.cann_run_base_url }} \
             --build-arg SOC_VERSION=${{ inputs.soc }} \
             --build-arg CANN_SHORT_VERSION=${{ steps.cann.outputs.short_version }} \
             --provenance=false \
@@ -155,6 +166,7 @@ jobs:
             --build-arg OS_VERSION=${{ inputs.os_version }} \
             --build-arg PY_VERSION=${{ inputs.py_version }} \
             --build-arg CANN_VERSION=${{ inputs.cann_version }} \
+            --build-arg CANN_RUN_BASE_URL=${{ inputs.cann_run_base_url }} \
             --build-arg SOC_VERSION=${{ inputs.soc }} \
             --build-arg CANN_SHORT_VERSION=${{ steps.cann.outputs.short_version }} \
             --provenance=false \
