@@ -1,0 +1,4 @@
+name: Batch Build and Publish CANN Latest Snapshot Image
+
+on:
+  workflow_dispatch:
