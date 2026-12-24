@@ -1,0 +1,39 @@
+name: Daily CANN Latest Snapshot Image
+
+# GitHub only runs scheduled workflows on the default branch, so this small dispatcher
+# lives on main and triggers the real build workflow on CANN-Daily-latest.
+# To add a version, append one entry to the matrix below.
+on:
+  schedule:
+    - cron: '0 21 * * *'   # 05:00 Asia/Shanghai
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - snapshot_dir: version_combo_snapshot/9.3.0/latest/run
+            cann_version: 9.3.0_latest
+    steps:
+      - name: Dispatch batch latest snapshot build
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            await github.rest.actions.createWorkflowDispatch({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'batch_build_and_push_cann_latest.yml',
+              ref: 'CANN-Daily-latest',
+              inputs: {
+                snapshot_dir: '${{ matrix.snapshot_dir }}',
+                cann_version: '${{ matrix.cann_version }}',
+              },
+            });
