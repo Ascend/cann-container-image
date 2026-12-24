@@ -1,0 +1,84 @@
+# Stages the CANN toolkit/ops/nnal .run packages for one (arch, soc, version)
+# into a small image, so the 16 image builds can COPY them from SWR (same
+# region as the runners) instead of pulling several GB from the cross-region
+# OBS bucket on every build. The packages are identical for ubuntu and
+# openEuler, so one staged image serves both for a given (arch, soc, version).
+ARG OS_VERSION=22.04
+FROM swr.cn-southwest-2.myhuaweicloud.com/base_image/os/ubuntu:${OS_VERSION}
+
+RUN apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        wget \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/* /var/tmp/* /tmp/*
+
+ARG TARGETPLATFORM
+ARG CANN_VERSION=9.1.0-20260731131545
+ARG SOC_VERSION=A3
+
+RUN ARCH=$(case "${TARGETPLATFORM}" in \
+        "linux/amd64") echo "x86_64" ;; \
+        "linux/arm64") echo "aarch64" ;; \
+        *) echo "Unsupported TARGETPLATFORM: ${TARGETPLATFORM}" && exit 1 ;; \
+    esac) && \
+    CANN_SHORT=$(echo "${CANN_VERSION}" | grep -oE '[0-9]+(\.[0-9]+)+' | head -1 | cut -d'.' -f1-3) && \
+    CANN_FULL="${CANN_VERSION%%-*}" && \
+    CANN_BASE_URL=https://ascend-cann-open.obs.cn-north-4.myhuaweicloud.com/CANN_BVERSION/CANN%20${CANN_VERSION}/run/${ARCH}-linux && \
+    CANN_PKG_VERSION="" && \
+    for ver in "${CANN_FULL}" "${CANN_SHORT}"; do \
+        if wget --quiet --spider --timeout=30 --tries=2 "${CANN_BASE_URL}/Ascend-cann-toolkit_${ver}_linux-${ARCH}.run"; then \
+            CANN_PKG_VERSION="${ver}"; break; \
+        fi; \
+    done && \
+    if [ -z "${CANN_PKG_VERSION}" ]; then \
+        CANN_LISTING=$(wget --quiet --timeout=30 --tries=2 -O - "https://ascend-cann-open.obs.cn-north-4.myhuaweicloud.com/?prefix=CANN_BVERSION/CANN%20${CANN_VERSION}/run/${ARCH}-linux/Ascend-cann-toolkit_&max-keys=1000"); \
+        CANN_PKG_VERSION=$(echo "${CANN_LISTING}" | grep -oE "Ascend-cann-toolkit_[^<\"]+_linux-${ARCH}\.run" | head -1 | sed -E "s/^Ascend-cann-toolkit_(.*)_linux-${ARCH}\.run$/\1/"); \
+    fi && \
+    if [ -z "${CANN_PKG_VERSION}" ]; then echo "failed to resolve CANN package version" >&2; exit 1; fi && \
+    echo "package version: ${CANN_PKG_VERSION}" && \
+    mkdir -p /pkgs && \
+    { \
+        fetch_pkg() { \
+            url="${CANN_BASE_URL}/Ascend-cann-$1_${CANN_PKG_VERSION}_linux-${ARCH}.run"; \
+            budget="$3"; \
+            : > "$2"; \
+            rc=1; \
+            attempt=0; \
+            while [ "$attempt" -lt 4 ]; do \
+                attempt=$((attempt + 1)); \
+                curl -fL -C - --connect-timeout 30 --speed-limit 5000000 --speed-time 15 \
+                    -H "Referer: https://www.hiascend.com/" \
+                    -o "$2" "${url}"; \
+                rc=$?; \
+                if [ "$rc" = "0" ]; then break; fi; \
+                sleep 1; \
+            done; \
+            if [ "$rc" != "0" ]; then \
+                timeout "${budget}" curl -fL -C - --connect-timeout 30 \
+                    -H "Referer: https://www.hiascend.com/" \
+                    -o "$2" "${url}"; \
+                rc=$?; \
+            fi; \
+            if [ "$rc" != "0" ]; then \
+                rm -f "$2"; \
+                echo "failed to download package: $1 (curl rc=${rc})" >&2; \
+                return 1; \
+            fi; \
+            size=$(wc -c < "$2"); \
+            if [ "$size" -lt 1048576 ] || [ "$(head -c 1 "$2")" = "<" ]; then \
+                echo "ERROR: suspicious package content for $1 (size=${size}): ${url}" >&2; rm -f "$2"; return 1; \
+            fi; \
+            echo "downloaded ${url}"; \
+            return 0; \
+        }; \
+        fail=0; \
+        ( fetch_pkg toolkit /pkgs/Ascend-cann-toolkit.run 1500 ) & p1=$!; \
+        ( fetch_pkg "${SOC_VERSION}-ops" /pkgs/Ascend-cann-ops.run 2400 ) & p2=$!; \
+        ( fetch_pkg nnal /pkgs/Ascend-cann-nnal.run 1000 ) & p3=$!; \
+        wait $p1 || fail=1; \
+        wait $p2 || fail=1; \
+        wait $p3 || fail=1; \
+        [ "$fail" = "0" ]; \
+    }
