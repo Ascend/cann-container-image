@@ -45,7 +45,7 @@ on:
         default: 'all'
 
 concurrency:
-  group: batch-cann-latest
+  group: batch-cann-latest-${{ inputs.cann_version }}
   cancel-in-progress: false
 
 jobs:
