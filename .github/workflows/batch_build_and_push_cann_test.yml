@@ -124,7 +124,9 @@ jobs:
     name: stage packages ${{ matrix.arch }} ${{ matrix.soc_lower }}
     needs: prepare
     if: ${{ github.event_name != 'pull_request' }}
-    timeout-minutes: 15
+    # Staging is only a pre-warm: a slow pod must not block the builds or fail the run.
+    timeout-minutes: 10
+    continue-on-error: true
     runs-on: ${{ matrix.runner }}
     container:
       image: swr.cn-southwest-2.myhuaweicloud.com/base_image/ascend-ci/vllm-ascend/act-environments-ubuntu:act-22.04
@@ -169,7 +171,7 @@ jobs:
             -t "$PKG_REF" --push .
 
   build:
-    needs: [prepare, stage]
+    needs: [prepare]
     if: ${{ always() && needs.prepare.result == 'success' }}
     strategy:
       max-parallel: 8
@@ -185,6 +187,7 @@ jobs:
       soc_lower: ${{ matrix.chip }}
       dockerfile: ${{ matrix.dockerfile }}
       push: ${{ github.event_name != 'pull_request' }}
+      wait_for_staged_pkgs: true
     secrets: inherit
 
   trigger-image-sync:
