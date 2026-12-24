@@ -1,18 +1,18 @@
 name: Batch Build and Publish CANN Latest Snapshot Image
 
 # Builds the images from the fixed snapshot directory
-# version_combo_snapshot/<snapshot_version>/latest/run/<arch>-linux and publishes them
+# version_combo_snapshot/.../run/<arch>-linux and publishes them
 # under the tag prefix given by cann_version (e.g. 9.3.0_latest).
 # The daily schedule lives on the default branch, which dispatches this workflow.
 
 on:
   workflow_dispatch:
     inputs:
-      snapshot_version:
-        description: 'Snapshot version directory (e.g. 9.3.0)'
+      snapshot_dir:
+        description: 'Snapshot run directory on OBS, the directory that contains <arch>-linux'
         required: true
         type: string
-        default: '9.3.0'
+        default: 'version_combo_snapshot/9.3.0/latest/run'
       cann_version:
         description: 'Image tag prefix (e.g. 9.3.0_latest)'
         required: true
@@ -64,7 +64,7 @@ jobs:
         id: set-matrix
         env:
           CANN_VERSION: ${{ inputs.cann_version }}
-          SNAPSHOT_VERSION: ${{ inputs.snapshot_version }}
+          SNAPSHOT_DIR: ${{ inputs.snapshot_dir }}
           PY_VERSION: ${{ inputs.py_version }}
           UBUNTU_OS_VERSION: ${{ inputs.os_version_ubuntu }}
           OPENEULER_OS_VERSION: ${{ inputs.os_version_openeuler }}
@@ -72,16 +72,16 @@ jobs:
           BUILD_OS: ${{ inputs.build_os }}
         run: |
           CANN_VERSION="${CANN_VERSION:-9.3.0_latest}"
-          SNAPSHOT_VERSION="${SNAPSHOT_VERSION:-9.3.0}"
+          SNAPSHOT_DIR="${SNAPSHOT_DIR:-version_combo_snapshot/9.3.0/latest/run}"
           PY_VERSION="${PY_VERSION:-3.12.13}"
           PY_SHORT="${PY_VERSION%.*}"
           UBUNTU_OS_VERSION="${UBUNTU_OS_VERSION:-22.04}"
           OPENEULER_OS_VERSION="${OPENEULER_OS_VERSION:-24.03}"
-          CANN_RUN_BASE_URL="https://ascend-cann-open.obs.cn-north-4.myhuaweicloud.com/version_combo_snapshot/${SNAPSHOT_VERSION}/latest/run"
+          CANN_RUN_BASE_URL="https://ascend-cann-open.obs.cn-north-4.myhuaweicloud.com/${SNAPSHOT_DIR}"
 
           # Fail early when the snapshot directory has no toolkit package for an arch
           for arch in x86_64 aarch64; do
-            listing=$(wget --quiet -O - "https://ascend-cann-open.obs.cn-north-4.myhuaweicloud.com/?prefix=version_combo_snapshot/${SNAPSHOT_VERSION}/latest/run/${arch}-linux/Ascend-cann-toolkit_&max-keys=10" || true)
+            listing=$(wget --quiet -O - "https://ascend-cann-open.obs.cn-north-4.myhuaweicloud.com/?prefix=${SNAPSHOT_DIR}/${arch}-linux/Ascend-cann-toolkit_&max-keys=10" || true)
             if ! echo "${listing}" | grep -q "Ascend-cann-toolkit_"; then
               echo "::error::no toolkit package under ${CANN_RUN_BASE_URL}/${arch}-linux"
               exit 1
