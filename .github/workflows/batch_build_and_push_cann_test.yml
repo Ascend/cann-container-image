@@ -229,7 +229,10 @@ jobs:
       soc_lower: ${{ matrix.chip }}
       dockerfile: ${{ matrix.dockerfile }}
       push: ${{ github.event_name != 'pull_request' }}
-      wait_for_staged_pkgs: true
+      # Exactly one OS per (arch, soc) should build the shared package image: ubuntu owns it and
+      # starts after 8 minutes, openeuler waits 20 minutes for it so the two do not both download
+      # ~4.2GB (it still falls back to building it if the owner's pod is stuck as well).
+      pkgs_wait_seconds: ${{ matrix.os == 'ubuntu' && 480 || 1200 }}
     secrets: inherit
 
   trigger-image-sync:

@@ -37,11 +37,11 @@ on:
         required: false
         type: boolean
         default: true
-      wait_for_staged_pkgs:
-        description: 'Wait for the batch stage job to publish the CANN package image before downloading here'
+      pkgs_wait_seconds:
+        description: 'Seconds to wait for a pre-published CANN package image before building it here (0 = no wait)'
         required: false
-        type: boolean
-        default: false
+        type: number
+        default: 0
     secrets:
       HW_USERNAME_DAILY:
         description: 'Huawei Cloud SWR username for daily'
@@ -91,11 +91,11 @@ on:
         required: false
         type: boolean
         default: true
-      wait_for_staged_pkgs:
-        description: 'Wait for the batch stage job to publish the CANN package image before downloading here'
+      pkgs_wait_seconds:
+        description: 'Seconds to wait for a pre-published CANN package image before building it here (0 = no wait)'
         required: false
-        type: boolean
-        default: false
+        type: number
+        default: 0
 
 jobs:
   build-push-digest:
@@ -185,13 +185,18 @@ jobs:
 
       - name: Ensure CANN package image
         id: pkgs
+        env:
+          PKGS_WAIT_SECONDS: ${{ inputs.pkgs_wait_seconds }}
         run: |
           PKG_REF="swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:pkgs-${{ matrix.arch }}-${{ inputs.soc_lower }}-${{ inputs.cann_version }}"
-          # The batch workflow stages packages for every (arch, soc) in parallel. Give it up to
-          # 8 minutes so normally we reuse that ref instead of downloading ~4.4GB again; if it is
-          # stuck on a slow pod we self-heal here rather than waiting for it.
-          if [ "${{ inputs.wait_for_staged_pkgs }}" = "true" ]; then
-            for _ in $(seq 1 32); do
+          # The batch workflow stages packages for every (arch, soc) in parallel. Normally we reuse
+          # that ref instead of downloading ~4.4GB again; if it is stuck on a slow pod we self-heal
+          # here rather than waiting forever. The ubuntu build of each (arch, soc) waits less and
+          # acts as the single owner of the shared ref, the openeuler one waits longer, so the two
+          # do not both download the same packages.
+          PKGS_WAIT=${PKGS_WAIT_SECONDS:-0}
+          if [ "${PKGS_WAIT}" -gt 0 ]; then
+            for _ in $(seq 1 $((PKGS_WAIT / 15))); do
               if docker buildx imagetools inspect "$PKG_REF" >/dev/null 2>&1; then break; fi
               sleep 15
             done
