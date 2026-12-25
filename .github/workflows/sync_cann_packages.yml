@@ -88,7 +88,15 @@ jobs:
           HW_USERNAME_DAILY: ${{ secrets.HW_USERNAME_DAILY }}
           HW_TOKEN_DAILY: ${{ secrets.HW_TOKEN_DAILY }}
         run: |
-          echo "$HW_TOKEN_DAILY" | docker login -u "cn-north-12@$HW_USERNAME_DAILY" --password-stdin swr.cn-north-12.myhuaweicloud.com
+          for i in 1 2 3; do
+            if echo "$HW_TOKEN_DAILY" | docker login -u "cn-north-12@$HW_USERNAME_DAILY" --password-stdin swr.cn-north-12.myhuaweicloud.com; then
+              exit 0
+            fi
+            echo "docker login failed (attempt $i/3), retrying"
+            sleep 15
+          done
+          echo "ERROR: docker login failed after 3 attempts" >&2
+          exit 1
       - name: Stage CANN packages
         run: |
           PKG_REF="swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:pkgs-${{ matrix.arch }}-${{ matrix.soc_lower }}-${{ needs.resolve.outputs.cann_version }}"
