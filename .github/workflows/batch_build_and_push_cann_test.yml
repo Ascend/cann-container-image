@@ -68,7 +68,7 @@ jobs:
           # Accept inputs like "CANN 9.3.0-20261029220010": drop the optional "CANN " prefix and surrounding spaces,
           # otherwise the unquoted --build-arg splits on the space and buildx reports "requires 1 argument".
           CANN_VERSION=$(printf '%s' "${CANN_VERSION}" | sed -E 's/^[[:space:]]*CANN[[:space:]]+//; s/^[[:space:]]+//; s/[[:space:]]+$//')
-          if ! printf '%s' "${CANN_VERSION}" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9A-Za-z]+)?(-[0-9A-Za-z]+)?$'; then
+          if ! printf '%s' "${CANN_VERSION}" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9A-Za-z]+)?([-_][0-9A-Za-z]+)?$'; then
             echo "ERROR: invalid CANN version: '${CANN_VERSION}'" >&2
             exit 1
           fi
