@@ -3,6 +3,7 @@
 #
 #   ./tools/check_cann_version.sh 9.3.0-20261225043006
 #   ./tools/check_cann_version.sh "CANN 9.3.0-20261225043006"
+#   ./tools/check_cann_version.sh --scan [N]   # last N versions in the bucket (default 20)
 #
 # Exit codes: 0 = every pipeline chip is published on both arches,
 #             3 = buildable but some pipeline chips are missing (use the printed chips= value),
@@ -13,9 +14,73 @@ OBS_HOST="https://ascend-cann-open.obs.cn-north-4.myhuaweicloud.com"
 PIPELINE_CHIPS="a3 910b 950 310p"
 
 usage() {
-  echo "usage: $0 <cann_version>   e.g. $0 9.3.0-20261225043006" >&2
+  echo "usage: $0 <cann_version>      e.g. $0 9.3.0-20261225043006" >&2
+  echo "       $0 --scan [N]         check the last N versions (default 20)" >&2
   exit 1
 }
+
+# Prints the ops chips published for <version> on <arch>, one per line.
+chips_of() {
+  listing=$(curl -fsSL --retry 3 --connect-timeout 30 --max-time 60 \
+    "${OBS_HOST}/?prefix=CANN_BVERSION/CANN%20$1/run/$2/&max-keys=1000") || return 1
+  printf '%s' "${listing}" \
+    | grep -oE 'Ascend-cann-[A-Za-z0-9]+-ops_[^<]+\.run' \
+    | sed -E 's/^Ascend-cann-([A-Za-z0-9]+)-ops_.*/\1/' \
+    | tr 'A-Z' 'a-z' | sort -u || true
+}
+
+# ops chips present on both arches (empty when a listing fails)
+chips_both_arches() {
+  acc=""
+  seen=0
+  for arch in x86_64-linux aarch64-linux; do
+    cur=$(chips_of "$1" "${arch}") || return 1
+    seen=$((seen + 1))
+    if [ "${seen}" -eq 1 ]; then
+      acc="${cur}"
+      continue
+    fi
+    keep=""
+    for c in ${acc}; do
+      printf '%s\n' "${cur}" | grep -qx "${c}" && keep="${keep}${keep:+ }${c}"
+    done
+    acc="${keep}"
+  done
+  printf '%s' "${acc}"
+}
+
+if [ "${1:-}" = "--scan" ]; then
+  LIMIT="${2:-20}"
+  listing=$(curl -fsSL --retry 3 --connect-timeout 30 --max-time 60 \
+    "${OBS_HOST}/?prefix=CANN_BVERSION/&delimiter=/&max-keys=1000") || {
+    echo "ERROR: cannot list CANN versions" >&2
+    exit 1
+  }
+  VERS=$(printf '%s' "${listing}" \
+    | grep -oE '<Prefix>CANN_BVERSION/CANN [^<]+/</Prefix>' \
+    | sed -E 's#^.*CANN (.*)/</Prefix>$#\1#' \
+    | grep -E '^[0-9]+\.[0-9]+\.[0-9]+([._-][0-9A-Za-z]+)?$' \
+    | awk -F'[-_.]' '{print $(NF)"\t"$0}' | sort -n | tail -"${LIMIT}" | cut -f2)
+  printf '%-26s %s\n' "version" "missing pipeline chips"
+  printf '%-26s %s\n' "-------" "----------------------"
+  bad=0
+  total=0
+  for v in ${VERS}; do
+    total=$((total + 1))
+    both=$(chips_both_arches "${v}") || { printf '%-26s %s\n' "${v}" "LIST FAILED"; continue; }
+    missing=""
+    for c in ${PIPELINE_CHIPS}; do
+      printf '%s\n' ${both} | grep -qx "${c}" || missing="${missing}${missing:+ }${c}"
+    done
+    if [ -n "${missing}" ]; then
+      bad=$((bad + 1))
+      printf '%-26s %s\n' "${v}" "${missing}"
+    fi
+  done
+  echo
+  echo "checked ${total} versions, ${bad} incomplete"
+  exit $([ "${bad}" -eq 0 ] && echo 0 || echo 3)
+fi
 
 [ $# -ge 1 ] || usage
 
