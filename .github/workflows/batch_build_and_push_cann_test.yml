@@ -72,6 +72,37 @@ jobs:
             echo "ERROR: invalid CANN version: '${CANN_VERSION}'" >&2
             exit 1
           fi
+          # Fail fast when a selected chip has no ops package published for this CANN version.
+          # Otherwise its stage/build jobs all come back red ~10 minutes later with a bare curl 404.
+          ops_chips() {
+            listing=$(curl -fsSL --retry 3 --connect-timeout 30 --max-time 60 \
+              "https://ascend-cann-open.obs.cn-north-4.myhuaweicloud.com/?prefix=CANN_BVERSION/CANN%20${CANN_VERSION}/run/$1/&max-keys=1000") || return 1
+            printf '%s' "${listing}" \
+              | grep -oE 'Ascend-cann-[A-Za-z0-9]+-ops_[^<]+_linux-[A-Za-z0-9_]+\.run' \
+              | sed -E 's/^Ascend-cann-([A-Za-z0-9]+)-ops_.*/\1/' \
+              | tr 'A-Z' 'a-z' | sort -u || true
+          }
+          REQ_CHIPS=$(printf '%s' "${CHIPS:-all}" | tr ',' '\n' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | grep -v '^$' || true)
+          if [ -z "${REQ_CHIPS}" ] || [ "$(printf '%s' "${CHIPS:-}" | tr 'A-Z' 'a-z')" = "all" ]; then
+            REQ_CHIPS="a3 910b 950 310p"
+          fi
+          for arch_path in x86_64-linux aarch64-linux; do
+            AVAIL=$(ops_chips "${arch_path}") || {
+              echo "ERROR: cannot list CANN packages for ${CANN_VERSION} (${arch_path})" >&2
+              exit 1
+            }
+            MISSING=""
+            for chip in ${REQ_CHIPS}; do
+              printf '%s\n' "${AVAIL}" | grep -qx "${chip}" || MISSING="${MISSING} ${chip}"
+            done
+            if [ -n "${MISSING}" ]; then
+              echo "ERROR: CANN ${CANN_VERSION} publishes no ops package on ${arch_path} for:${MISSING}" >&2
+              echo "       available chips on ${arch_path}: $(printf '%s' "${AVAIL}" | tr '\n' ' ')" >&2
+              echo "       set the chips input to what exists, e.g. chips=$(printf '%s' "${AVAIL}" | paste -sd, -)" >&2
+              exit 1
+            fi
+          done
+
           PY_VERSION="${PY_VERSION:-3.12.13}"
           PY_SHORT="${PY_VERSION%.*}"
           UBUNTU_OS_VERSION="${UBUNTU_OS_VERSION:-22.04}"

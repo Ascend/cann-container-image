@@ -99,6 +99,22 @@ jobs:
           exit 1
       - name: Stage CANN packages
         run: |
+          case "${{ matrix.arch }}" in
+            amd64) ARCH_PATH=x86_64-linux ;;
+            arm64) ARCH_PATH=aarch64-linux ;;
+            *)     echo "ERROR: unsupported arch ${{ matrix.arch }}" >&2; exit 1 ;;
+          esac
+          # Not every CANN build publishes every chip's ops package; staging is only a pre-warm,
+          # so skip instead of turning the sync run red.
+          LISTING=$(curl -fsSL --retry 3 --connect-timeout 30 --max-time 60 \
+            "https://ascend-cann-open.obs.cn-north-4.myhuaweicloud.com/?prefix=CANN_BVERSION/CANN%20${{ needs.resolve.outputs.cann_version }}/run/${ARCH_PATH}/&max-keys=1000") || {
+            echo "ERROR: cannot list CANN packages for ${{ needs.resolve.outputs.cann_version }} (${ARCH_PATH})" >&2
+            exit 1
+          }
+          if ! printf '%s' "${LISTING}" | grep -q "Ascend-cann-${{ matrix.soc_name }}-ops_"; then
+            echo "::warning::CANN ${{ needs.resolve.outputs.cann_version }} has no ${{ matrix.soc_name }}-ops package for ${ARCH_PATH}; skipping"
+            exit 0
+          fi
           PKG_REF="swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:pkgs-${{ matrix.arch }}-${{ matrix.soc_lower }}-${{ needs.resolve.outputs.cann_version }}"
           if docker buildx imagetools inspect "$PKG_REF" >/dev/null 2>&1; then
             echo "already staged: $PKG_REF"
