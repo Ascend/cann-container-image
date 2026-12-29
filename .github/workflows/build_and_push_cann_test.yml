@@ -180,7 +180,7 @@ jobs:
               --build-arg CANN_SHORT_VERSION=${{ steps.cann.outputs.short_version }} \
               --provenance=false \
               --cache-from type=registry,ref=swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:buildcache-shared-${{ matrix.arch }}-${{ inputs.soc_lower }}-${{ inputs.os_version }} \
-              --cache-to type=registry,ref=swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:buildcache-shared-${{ matrix.arch }}-${{ inputs.soc_lower }}-${{ inputs.os_version }},mode=max \
+              --cache-to type=registry,ref=swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:buildcache-shared-${{ matrix.arch }}-${{ inputs.soc_lower }}-${{ inputs.os_version }},mode=max,ignore-error=true \
               --metadata-file /tmp/build-metadata.json \
               --output "type=image,name=swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann,push-by-digest=true,name-canonical=true,push=true,oci-mediatypes=false" \
               . 2>&1 | tee /tmp/build.log
