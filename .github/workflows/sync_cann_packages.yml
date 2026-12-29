@@ -41,16 +41,16 @@ jobs:
             echo "auto-detecting newest CANN version on OBS"
             LISTING=$(curl -fsSL --retry 3 --connect-timeout 30 \
               "https://ascend-cann-open.obs.cn-north-4.myhuaweicloud.com/?prefix=CANN_BVERSION/CANN%20&delimiter=/&max-keys=1000")
-            # Keep the '<version>-<timestamp>' form only (drops the legacy '9.3.0_...' dirs),
+            # Keep the '<version><sep><timestamp>' form only (sep is '-' or the legacy '_'),
             # then pick the newest by the trailing timestamp.
             VERSION=$(printf '%s' "${LISTING}" \
               | grep -oE '<Prefix>CANN_BVERSION/CANN [^<]+/</Prefix>' \
               | sed -E 's#^.*CANN (.*)/</Prefix>$#\1#' \
-              | grep -E '^[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z]+$' \
-              | awk -F'-' '{print $(NF)"\t"$0}' \
+              | grep -E '^[0-9]+\.[0-9]+\.[0-9]+[-_][0-9A-Za-z]+$' \
+              | awk -F'[-_]' '{print $(NF)"\t"$0}' \
               | sort -n | tail -1 | cut -f2)
           fi
-          if ! printf '%s' "${VERSION}" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9A-Za-z]+)?(-[0-9A-Za-z]+)?$'; then
+          if ! printf '%s' "${VERSION}" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9A-Za-z]+)?([-_][0-9A-Za-z]+)?$'; then
             echo "ERROR: invalid or unresolved CANN version: '${VERSION}'" >&2
             exit 1
           fi

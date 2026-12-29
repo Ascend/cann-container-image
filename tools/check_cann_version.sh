@@ -20,7 +20,7 @@ usage() {
 [ $# -ge 1 ] || usage
 
 VERSION=$(printf '%s' "$1" | sed -E 's/^[[:space:]]*CANN[[:space:]]+//; s/^[[:space:]]+//; s/[[:space:]]+$//')
-if ! printf '%s' "${VERSION}" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9A-Za-z]+)?(-[0-9A-Za-z]+)?$'; then
+if ! printf '%s' "${VERSION}" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9A-Za-z]+)?([-_][0-9A-Za-z]+)?$'; then
   echo "ERROR: not a CANN version: '$1'" >&2
   exit 1
 fi
