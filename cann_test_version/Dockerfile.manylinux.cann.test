@@ -6,7 +6,7 @@ ARG PY_VERSION=3.12.13
 ENV PATH=/usr/local/python${PY_VERSION}/bin:${PATH}
 
 RUN yum update -y && \
-    yum install -y \
+    timeout 1800 yum install -y \
         gcc \
         gcc-c++ \
         make \
@@ -51,7 +51,7 @@ FROM python-installer AS cann-installer
 ARG TARGETPLATFORM
 
 RUN yum update -y && \
-    yum install -y \
+    timeout 1800 yum install -y \
         unzip \
         pciutils \
         net-tools \
@@ -84,12 +84,12 @@ RUN ARCH=$(case "${TARGETPLATFORM}" in \
     CANN_BASE_URL=https://ascend-cann-open.obs.cn-north-4.myhuaweicloud.com/CANN_BVERSION/CANN%20${CANN_VERSION}/run/${ARCH}-linux && \
     CANN_PKG_VERSION="" && \
     for ver in "${CANN_FULL}" "${CANN_SHORT}"; do \
-        if wget --quiet --spider "${CANN_BASE_URL}/Ascend-cann-toolkit_${ver}_linux-${ARCH}.run"; then \
+        if wget --quiet --spider --timeout=30 --tries=2 "${CANN_BASE_URL}/Ascend-cann-toolkit_${ver}_linux-${ARCH}.run"; then \
             CANN_PKG_VERSION="${ver}"; break; \
         fi; \
     done && \
     if [ -z "${CANN_PKG_VERSION}" ]; then \
-        CANN_LISTING=$(wget --quiet -O - "https://ascend-cann-open.obs.cn-north-4.myhuaweicloud.com/?prefix=CANN_BVERSION/CANN%20${CANN_VERSION}/run/${ARCH}-linux/Ascend-cann-toolkit_&max-keys=1000"); \
+        CANN_LISTING=$(wget --quiet --timeout=30 --tries=2 -O - "https://ascend-cann-open.obs.cn-north-4.myhuaweicloud.com/?prefix=CANN_BVERSION/CANN%20${CANN_VERSION}/run/${ARCH}-linux/Ascend-cann-toolkit_&max-keys=1000"); \
         CANN_PKG_VERSION=$(echo "${CANN_LISTING}" | grep -oE "Ascend-cann-toolkit_[^<\"]+_linux-${ARCH}\.run" | head -1 | sed -E "s/^Ascend-cann-toolkit_(.*)_linux-${ARCH}\.run$/\1/"); \
     fi && \
     if [ -z "${CANN_PKG_VERSION}" ]; then echo "failed to resolve CANN package version"; exit 1; fi && \
@@ -99,7 +99,13 @@ RUN ARCH=$(case "${TARGETPLATFORM}" in \
         if curl -fL --retry 3 --retry-delay 5 --connect-timeout 30 \
             --speed-limit 5000000 --speed-time 60 \
             -H "Referer: https://www.hiascend.com/" \
-            -o "$2" "${url}"; then echo "downloaded ${url}"; return 0; fi; \
+            -o "$2" "${url}"; then \
+            size=$(wc -c < "$2"); \
+            if [ "$size" -lt 1048576 ] || [ "$(head -c 1 "$2")" = "<" ]; then \
+                echo "ERROR: suspicious package content for $1 (size=${size}): ${url}"; rm -f "$2"; return 1; \
+            fi; \
+            echo "downloaded ${url}"; return 0; \
+        fi; \
         rm -f "$2"; \
         echo "failed to download package: $1"; \
         return 1; \
@@ -174,7 +180,7 @@ ENV ATB_CXX_ABI=1
 SHELL [ "/bin/bash", "-c" ]
 
 RUN yum update -y && \
-    yum install -y \
+    timeout 1800 yum install -y \
         ca-certificates \
         bash \
         glibc \
