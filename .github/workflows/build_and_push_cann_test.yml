@@ -37,6 +37,11 @@ on:
         required: false
         type: boolean
         default: true
+      wait_for_staged_pkgs:
+        description: 'Wait for the batch stage job to publish the CANN package image before downloading here'
+        required: false
+        type: boolean
+        default: false
     secrets:
       HW_USERNAME_DAILY:
         description: 'Huawei Cloud SWR username for daily'
@@ -86,6 +91,11 @@ on:
         required: false
         type: boolean
         default: true
+      wait_for_staged_pkgs:
+        description: 'Wait for the batch stage job to publish the CANN package image before downloading here'
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   build-push-digest:
@@ -174,6 +184,15 @@ jobs:
         id: pkgs
         run: |
           PKG_REF="swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:pkgs-${{ matrix.arch }}-${{ inputs.soc_lower }}-${{ inputs.cann_version }}"
+          # The batch workflow stages packages for every (arch, soc) in parallel. Give it up to
+          # 8 minutes so normally we reuse that ref instead of downloading ~4.4GB again; if it is
+          # stuck on a slow pod we self-heal here rather than waiting for it.
+          if [ "${{ inputs.wait_for_staged_pkgs }}" = "true" ]; then
+            for _ in $(seq 1 32); do
+              if docker buildx imagetools inspect "$PKG_REF" >/dev/null 2>&1; then break; fi
+              sleep 15
+            done
+          fi
           if docker buildx imagetools inspect "$PKG_REF" >/dev/null 2>&1; then
             echo "reusing staged CANN packages: $PKG_REF"
           else
