@@ -120,18 +120,21 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Install jq
-        if: ${{ inputs.push }}
-        run: |
-          apt-get update
-          apt-get install -y jq
-
       - name: Login to Huawei Cloud SWR (cn-north-12)
         env:
           HW_USERNAME_DAILY: ${{ secrets.HW_USERNAME_DAILY }}
           HW_TOKEN_DAILY: ${{ secrets.HW_TOKEN_DAILY }}
         run: |
-          echo "$HW_TOKEN_DAILY" | docker login -u "cn-north-12@$HW_USERNAME_DAILY" --password-stdin swr.cn-north-12.myhuaweicloud.com
+          # A transient registry/network hiccup here must not kill the whole job.
+          for i in 1 2 3; do
+            if echo "$HW_TOKEN_DAILY" | docker login -u "cn-north-12@$HW_USERNAME_DAILY" --password-stdin swr.cn-north-12.myhuaweicloud.com; then
+              exit 0
+            fi
+            echo "docker login failed (attempt $i/3), retrying"
+            sleep 15
+          done
+          echo "ERROR: docker login failed after 3 attempts" >&2
+          exit 1
 
       - name: Compute CANN short version
         id: cann
@@ -246,10 +249,11 @@ jobs:
               --metadata-file /tmp/build-metadata.json \
               --output "type=image,name=swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann,push-by-digest=true,name-canonical=true,push=true,oci-mediatypes=false" \
               . 2>&1 | tee /tmp/build.log
-            digest=$(jq -r '.["containerimage.digest"] // empty' /tmp/build-metadata.json 2>/dev/null || true)
+            # Plain sed instead of jq on purpose: installing jq needs `apt-get update`,
+            # which has hung for tens of minutes on these runners and killed whole jobs.
+            digest=$(sed -n 's/.*"containerimage.digest":[[:space:]]*"\(sha256:[0-9a-f]\{64\}\)".*/\1/p' /tmp/build-metadata.json 2>/dev/null | head -1)
             if [ -z "$digest" ]; then
-              digest=$(jq -r '.["containerimage.name"] // empty' /tmp/build-metadata.json 2>/dev/null || true)
-              digest="${digest#*@}"
+              digest=$(sed -n 's/.*"containerimage.name":[[:space:]]*"[^"]*@\(sha256:[0-9a-f]\{64\}\)".*/\1/p' /tmp/build-metadata.json 2>/dev/null | head -1)
             fi
             if printf '%s' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
               break
