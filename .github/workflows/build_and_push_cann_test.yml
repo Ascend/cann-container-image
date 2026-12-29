@@ -90,7 +90,7 @@ on:
 jobs:
   build-push-digest:
     name: build ${{ inputs.cann_tag }} (${{ matrix.arch }})
-    timeout-minutes: 45
+    timeout-minutes: 75
     runs-on: ${{ matrix.runner }}
     container:
       image: swr.cn-southwest-2.myhuaweicloud.com/base_image/ascend-ci/vllm-ascend/act-environments-ubuntu:act-22.04
@@ -167,29 +167,44 @@ jobs:
         if: ${{ inputs.push }}
         id: build
         run: |
-          docker buildx build \
-            --platform ${{ matrix.platform }} \
-            -f cann_test_version/${{ inputs.dockerfile }} \
-            --build-arg OS_VERSION=${{ inputs.os_version }} \
-            --build-arg PY_VERSION=${{ inputs.py_version }} \
-            --build-arg CANN_VERSION=${{ inputs.cann_version }} \
-            --build-arg SOC_VERSION=${{ inputs.soc }} \
-            --build-arg CANN_SHORT_VERSION=${{ steps.cann.outputs.short_version }} \
-            --provenance=false \
-            --cache-from type=registry,ref=swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:buildcache-shared-${{ matrix.arch }}-${{ inputs.soc_lower }}-${{ inputs.os_version }} \
-            --cache-to type=registry,ref=swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:buildcache-shared-${{ matrix.arch }}-${{ inputs.soc_lower }}-${{ inputs.os_version }},mode=max \
-            --metadata-file /tmp/build-metadata.json \
-            --output "type=image,name=swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann,push-by-digest=true,name-canonical=true,push=true,oci-mediatypes=false" \
-            .
-          digest=$(jq -r '.["containerimage.digest"] // empty' /tmp/build-metadata.json)
-          if [ -z "$digest" ]; then
-            digest=$(jq -r '.["containerimage.name"] // empty' /tmp/build-metadata.json)
-            digest="${digest#*@}"
-          fi
-          if ! printf '%s' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
-            echo "ERROR: invalid digest from build metadata: '$digest'" >&2
+          attempt=1
+          while :; do
+            rm -f /tmp/build-metadata.json
+            docker buildx build \
+              --platform ${{ matrix.platform }} \
+              -f cann_test_version/${{ inputs.dockerfile }} \
+              --build-arg OS_VERSION=${{ inputs.os_version }} \
+              --build-arg PY_VERSION=${{ inputs.py_version }} \
+              --build-arg CANN_VERSION=${{ inputs.cann_version }} \
+              --build-arg SOC_VERSION=${{ inputs.soc }} \
+              --build-arg CANN_SHORT_VERSION=${{ steps.cann.outputs.short_version }} \
+              --provenance=false \
+              --cache-from type=registry,ref=swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:buildcache-shared-${{ matrix.arch }}-${{ inputs.soc_lower }}-${{ inputs.os_version }} \
+              --cache-to type=registry,ref=swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:buildcache-shared-${{ matrix.arch }}-${{ inputs.soc_lower }}-${{ inputs.os_version }},mode=max \
+              --metadata-file /tmp/build-metadata.json \
+              --output "type=image,name=swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann,push-by-digest=true,name-canonical=true,push=true,oci-mediatypes=false" \
+              . 2>&1 | tee /tmp/build.log
+            digest=$(jq -r '.["containerimage.digest"] // empty' /tmp/build-metadata.json 2>/dev/null || true)
+            if [ -z "$digest" ]; then
+              digest=$(jq -r '.["containerimage.name"] // empty' /tmp/build-metadata.json 2>/dev/null || true)
+              digest="${digest#*@}"
+            fi
+            if printf '%s' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+              break
+            fi
+            if [ "$attempt" -ge 3 ]; then
+              echo "ERROR: buildx build failed after $attempt attempts (see /tmp/build.log)" >&2
+              exit 1
+            fi
+            if grep -Eq "failed to authorize|DeadlineExceeded|context deadline exceeded" /tmp/build.log; then
+              attempt=$((attempt + 1))
+              echo "transient registry/metadata error, retrying (attempt ${attempt}/3)" >&2
+              sleep 20
+              continue
+            fi
+            echo "ERROR: buildx build failed with non-transient error (see /tmp/build.log)" >&2
             exit 1
-          fi
+          done
           echo "digest=${digest}" >> "$GITHUB_OUTPUT"
 
       - name: Export digest
