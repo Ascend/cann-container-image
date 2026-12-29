@@ -132,9 +132,9 @@ RUN ARCH=$(case "${TARGETPLATFORM}" in \
         fi; \
         return 1; \
     } && \
-    fetch_pkg toolkit ~/Ascend-cann-toolkit.run 600 && \
-    fetch_pkg "${SOC_VERSION}-ops" ~/Ascend-cann-ops.run 1000 && \
-    fetch_pkg nnal ~/Ascend-cann-nnal.run 240
+    fetch_pkg toolkit ~/Ascend-cann-toolkit.run 900 && \
+    fetch_pkg "${SOC_VERSION}-ops" ~/Ascend-cann-ops.run 1600 && \
+    fetch_pkg nnal ~/Ascend-cann-nnal.run 400
 
 # Note: Install CANN Toolkit Development Kit Package
 RUN chmod +x ~/Ascend-cann-toolkit.run && \
