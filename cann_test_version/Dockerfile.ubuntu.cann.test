@@ -1,78 +1,18 @@
-# Stage 1: Install Python
+# Stage 1: Shared build base (OS + toolchain + Python + pip), prebuilt per (os, arch, py_version)
 ARG OS_VERSION=22.04
-FROM swr.cn-southwest-2.myhuaweicloud.com/base_image/os/ubuntu:${OS_VERSION} AS python-installer
+ARG BASE_IMAGE=swr.cn-southwest-2.myhuaweicloud.com/base_image/os/ubuntu:22.04
+FROM ${BASE_IMAGE} AS python-installer
 
 # Python Environment variables
 ARG PY_VERSION=3.12.13
 ENV PATH=/usr/local/python${PY_VERSION}/bin:${PATH}
-
-RUN apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update \
-    && DEBIAN_FRONTEND=noninteractive timeout 1800 apt-get install --no-install-recommends -y \
-        apt-transport-https \
-        ca-certificates \
-        bash \
-        curl \
-        build-essential \
-        libssl-dev \
-        zlib1g-dev \
-        libncurses5-dev \
-        libbz2-dev \
-        libreadline-dev \
-        libsqlite3-dev \
-        libffi-dev \
-        libnss3-dev \
-        libgdbm-dev \
-        liblzma-dev \
-        libev-dev \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/* \
-    && rm -rf /var/tmp/* \
-    && rm -rf /tmp/*
-
-# Install Python
-RUN PY_SHORT="${PY_VERSION%.*}" && echo ${PY_SHORT} && \
-    curl -fsSL https://repo.huaweicloud.com/python/${PY_VERSION}/Python-${PY_VERSION}.tgz -o /tmp/Python-${PY_VERSION}.tgz && \
-    tar -xf /tmp/Python-${PY_VERSION}.tgz -C /tmp && \
-    cd /tmp/Python-${PY_VERSION} && \
-    mkdir -p /usr/local/python${PY_VERSION}/lib && \
-    ./configure --enable-shared --enable-shared LDFLAGS="-Wl,-rpath /usr/local/python${PY_VERSION}/lib" --prefix=/usr/local/python${PY_VERSION} && \
-    make -j $(nproc) && \
-    make altinstall && \
-    ln -sf /usr/local/python${PY_VERSION}/bin/python${PY_SHORT} /usr/local/python${PY_VERSION}/bin/python3 && \
-    ln -sf /usr/local/python${PY_VERSION}/bin/pip${PY_SHORT} /usr/local/python${PY_VERSION}/bin/pip3 && \
-    ln -sf /usr/local/python${PY_VERSION}/bin/python3 /usr/local/python${PY_VERSION}/bin/python && \
-    ln -sf /usr/local/python${PY_VERSION}/bin/pip3 /usr/local/python${PY_VERSION}/bin/pip && \
-    rm -rf /tmp/*
+RUN test -x /usr/local/python${PY_VERSION}/bin/python3 \
+    || (echo "shared base image is missing /usr/local/python${PY_VERSION}; set BASE_IMAGE to a cann build-base image" >&2; exit 1)
 
 # Stage 2: Install CANN
 FROM python-installer AS cann-installer
 
 ARG TARGETPLATFORM
-
-RUN apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update && timeout 1800 apt-get install --no-install-recommends -y \
-        git \
-        wget \
-        gcc \
-        g++ \
-        make \
-        cmake \
-        zlib1g \
-        openssl \
-        unzip \
-        pciutils \
-        net-tools \
-        libblas-dev \
-        gfortran \
-        patchelf \
-        libblas3 \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/*
-
-# Note: Install CANN runtime dependencies
-RUN pip install --no-cache-dir --upgrade pip
-RUN pip install --no-cache-dir \
-        attrs cython numpy decorator sympy cffi pyyaml pathlib2 \
-        psutil protobuf==3.20 scipy requests absl-py
 
 ARG CANN_VERSION=9.1.0-20260731131545
 ARG SOC_VERSION=A3

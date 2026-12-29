@@ -117,7 +117,6 @@ jobs:
           apt-get install -y jq
 
       - name: Login to Huawei Cloud SWR (cn-north-12)
-        if: ${{ inputs.push }}
         env:
           HW_USERNAME_DAILY: ${{ secrets.HW_USERNAME_DAILY }}
           HW_TOKEN_DAILY: ${{ secrets.HW_TOKEN_DAILY }}
@@ -149,6 +148,28 @@ jobs:
           echo "ERROR: base image metadata still unavailable: $BASE_IMAGE" >&2
           exit 1
 
+      - name: Ensure shared build base
+        id: base
+        run: |
+          case "${{ inputs.dockerfile }}" in
+            *openeuler*) OS_TAG=openeuler ;;
+            *)           OS_TAG=ubuntu ;;
+          esac
+          BASE_REF="swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:build-base-${OS_TAG}-os${{ inputs.os_version }}-${{ matrix.arch }}-py${{ inputs.py_version }}"
+          if docker buildx imagetools inspect "$BASE_REF" >/dev/null 2>&1; then
+            echo "reusing shared build base: $BASE_REF"
+          else
+            echo "building shared build base (version-independent): $BASE_REF"
+            docker buildx build \
+              --platform ${{ matrix.platform }} \
+              -f cann_test_version/Dockerfile.base.${OS_TAG}.cann.test \
+              --build-arg OS_VERSION=${{ inputs.os_version }} \
+              --build-arg PY_VERSION=${{ inputs.py_version }} \
+              --provenance=false \
+              -t "$BASE_REF" --push .
+          fi
+          echo "ref=${BASE_REF}" >> "$GITHUB_OUTPUT"
+
       - name: Build (PR check, no push)
         if: ${{ !inputs.push }}
         run: |
@@ -160,6 +181,7 @@ jobs:
             --build-arg CANN_VERSION=${{ inputs.cann_version }} \
             --build-arg SOC_VERSION=${{ inputs.soc }} \
             --build-arg CANN_SHORT_VERSION=${{ steps.cann.outputs.short_version }} \
+            --build-arg BASE_IMAGE=${{ steps.base.outputs.ref }} \
             --provenance=false \
             .
 
@@ -178,6 +200,7 @@ jobs:
               --build-arg CANN_VERSION=${{ inputs.cann_version }} \
               --build-arg SOC_VERSION=${{ inputs.soc }} \
               --build-arg CANN_SHORT_VERSION=${{ steps.cann.outputs.short_version }} \
+              --build-arg BASE_IMAGE=${{ steps.base.outputs.ref }} \
               --provenance=false \
               --cache-from type=registry,ref=swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:buildcache-shared-${{ matrix.arch }}-${{ inputs.soc_lower }}-${{ inputs.os_version }}-${{ inputs.cann_version }} \
               --cache-from type=registry,ref=swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:${{ inputs.cann_tag }} \

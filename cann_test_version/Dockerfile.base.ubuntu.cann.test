@@ -1,0 +1,70 @@
+# Shared build base for the CANN test images (ubuntu).
+# Contains everything that does NOT depend on the CANN version or the chip:
+#   OS + build toolchain + Python (compiled) + pip dependencies.
+# Built once per (os, arch, py_version) and reused by every CANN version.
+ARG OS_VERSION=22.04
+FROM swr.cn-southwest-2.myhuaweicloud.com/base_image/os/ubuntu:${OS_VERSION}
+
+# Python Environment variables
+ARG PY_VERSION=3.12.13
+ENV PATH=/usr/local/python${PY_VERSION}/bin:${PATH}
+
+# Build toolchain + Python build deps + CANN install-time deps
+RUN apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update \
+    && DEBIAN_FRONTEND=noninteractive timeout 1800 apt-get install --no-install-recommends -y \
+        apt-transport-https \
+        ca-certificates \
+        bash \
+        curl \
+        build-essential \
+        libssl-dev \
+        zlib1g-dev \
+        libncurses5-dev \
+        libbz2-dev \
+        libreadline-dev \
+        libsqlite3-dev \
+        libffi-dev \
+        libnss3-dev \
+        libgdbm-dev \
+        liblzma-dev \
+        libev-dev \
+        git \
+        wget \
+        gcc \
+        g++ \
+        make \
+        cmake \
+        zlib1g \
+        openssl \
+        unzip \
+        pciutils \
+        net-tools \
+        libblas-dev \
+        gfortran \
+        patchelf \
+        libblas3 \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/* \
+    && rm -rf /var/tmp/* \
+    && rm -rf /tmp/*
+
+# Install Python
+RUN PY_SHORT="${PY_VERSION%.*}" && echo ${PY_SHORT} && \
+    curl -fsSL https://repo.huaweicloud.com/python/${PY_VERSION}/Python-${PY_VERSION}.tgz -o /tmp/Python-${PY_VERSION}.tgz && \
+    tar -xf /tmp/Python-${PY_VERSION}.tgz -C /tmp && \
+    cd /tmp/Python-${PY_VERSION} && \
+    mkdir -p /usr/local/python${PY_VERSION}/lib && \
+    ./configure --enable-shared --enable-shared LDFLAGS="-Wl,-rpath /usr/local/python${PY_VERSION}/lib" --prefix=/usr/local/python${PY_VERSION} && \
+    make -j $(nproc) && \
+    make altinstall && \
+    ln -sf /usr/local/python${PY_VERSION}/bin/python${PY_SHORT} /usr/local/python${PY_VERSION}/bin/python3 && \
+    ln -sf /usr/local/python${PY_VERSION}/bin/pip${PY_SHORT} /usr/local/python${PY_VERSION}/bin/pip3 && \
+    ln -sf /usr/local/python${PY_VERSION}/bin/python3 /usr/local/python${PY_VERSION}/bin/python && \
+    ln -sf /usr/local/python${PY_VERSION}/bin/pip3 /usr/local/python${PY_VERSION}/bin/pip && \
+    rm -rf /tmp/*
+
+# CANN runtime Python dependencies
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir \
+        attrs cython numpy decorator sympy cffi pyyaml pathlib2 \
+        psutil protobuf==3.20 scipy requests absl-py
