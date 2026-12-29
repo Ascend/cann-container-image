@@ -132,6 +132,23 @@ jobs:
           SHORT_VERSION=$(echo "${CANN_VERSION}" | grep -oE '[0-9]+(\.[0-9]+)+' | head -1 | cut -d'.' -f1-3)
           echo "short_version=${SHORT_VERSION}" >> $GITHUB_OUTPUT
 
+      - name: Warm up base image metadata
+        continue-on-error: true
+        run: |
+          case "${{ inputs.dockerfile }}" in
+            *openeuler*) BASE_IMAGE="swr.cn-southwest-2.myhuaweicloud.com/base_image/os/openeuler:${{ inputs.os_version }}" ;;
+            *)           BASE_IMAGE="swr.cn-southwest-2.myhuaweicloud.com/base_image/os/ubuntu:${{ inputs.os_version }}" ;;
+          esac
+          for i in 1 2 3; do
+            if docker buildx imagetools inspect "$BASE_IMAGE" >/dev/null 2>&1; then
+              echo "base image metadata OK: $BASE_IMAGE"
+              exit 0
+            fi
+            echo "base image metadata unavailable (attempt $i/3), retrying"
+            sleep 15
+          done
+          echo "WARN: base image metadata still unavailable, continuing"
+
       - name: Build (PR check, no push)
         if: ${{ !inputs.push }}
         run: |
