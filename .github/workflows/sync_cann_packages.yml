@@ -1,0 +1,106 @@
+name: Sync CANN Packages into SWR
+
+# Downloads the CANN packages from the cross-region OBS bucket once and stores them as
+# images in the cn-north-12 SWR registry, so that image builds only pull from the same
+# region. Slow OBS pods can be absorbed here instead of blocking (or failing) a build.
+#
+# NOTE: `schedule` only picks up workflow files from the default branch. Keep this file on
+# the default branch (or point the checkout below at this branch) before enabling the cron.
+
+on:
+  workflow_dispatch:
+    inputs:
+      cann_version:
+        description: 'CANN Version (e.g. 9.3.0-20261127063014). Empty = auto-detect newest on OBS.'
+        required: false
+        type: string
+        default: ''
+  # schedule:
+  #   - cron: '0 18 * * *'   # 02:00 CST; enable after one successful manual run
+
+concurrency:
+  group: sync-cann-packages
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    name: resolve CANN version
+    runs-on: ubuntu-latest
+    outputs:
+      cann_version: ${{ steps.resolve.outputs.cann_version }}
+    steps:
+      - name: Resolve CANN version
+        id: resolve
+        env:
+          INPUT_VERSION: ${{ inputs.cann_version }}
+        run: |
+          VERSION=$(printf '%s' "${INPUT_VERSION}" | sed -E 's/^[[:space:]]*CANN[[:space:]]+//; s/^[[:space:]]+//; s/[[:space:]]+$//')
+          if [ -n "${VERSION}" ]; then
+            echo "using provided version: ${VERSION}"
+          else
+            echo "auto-detecting newest CANN version on OBS"
+            LISTING=$(curl -fsSL --retry 3 --connect-timeout 30 \
+              "https://ascend-cann-open.obs.cn-north-4.myhuaweicloud.com/?prefix=CANN_BVERSION/CANN%20&delimiter=/&max-keys=1000")
+            # Keep the '<version>-<timestamp>' form only (drops the legacy '9.3.0_...' dirs),
+            # then pick the newest by the trailing timestamp.
+            VERSION=$(printf '%s' "${LISTING}" \
+              | grep -oE '<Prefix>CANN_BVERSION/CANN [^<]+/</Prefix>' \
+              | sed -E 's#^.*CANN (.*)/</Prefix>$#\1#' \
+              | grep -E '^[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z]+$' \
+              | awk -F'-' '{print $(NF)"\t"$0}' \
+              | sort -n | tail -1 | cut -f2)
+          fi
+          if ! printf '%s' "${VERSION}" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9A-Za-z]+)?(-[0-9A-Za-z]+)?$'; then
+            echo "ERROR: invalid or unresolved CANN version: '${VERSION}'" >&2
+            exit 1
+          fi
+          echo "cann_version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "resolved CANN version: ${VERSION}"
+
+  stage:
+    name: stage packages ${{ matrix.arch }} ${{ matrix.soc_lower }}
+    needs: resolve
+    # Generous on purpose: this runs off the build critical path, a slow pod may take a while.
+    timeout-minutes: 60
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: swr.cn-southwest-2.myhuaweicloud.com/base_image/ascend-ci/vllm-ascend/act-environments-ubuntu:act-22.04
+      env:
+        SOC: ${{ matrix.soc_lower }}
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        include:
+          - {arch: amd64, platform: linux/amd64, runner: linux-amd64-cpu-4, soc_lower: a3,   soc_name: A3}
+          - {arch: amd64, platform: linux/amd64, runner: linux-amd64-cpu-4, soc_lower: 910b, soc_name: 910b}
+          - {arch: amd64, platform: linux/amd64, runner: linux-amd64-cpu-4, soc_lower: 950,  soc_name: '950'}
+          - {arch: amd64, platform: linux/amd64, runner: linux-amd64-cpu-4, soc_lower: 310p, soc_name: 310p}
+          - {arch: arm64, platform: linux/arm64, runner: linux-aarch64-cpu-4, soc_lower: a3,   soc_name: A3}
+          - {arch: arm64, platform: linux/arm64, runner: linux-aarch64-cpu-4, soc_lower: 910b, soc_name: 910b}
+          - {arch: arm64, platform: linux/arm64, runner: linux-aarch64-cpu-4, soc_lower: 950,  soc_name: '950'}
+          - {arch: arm64, platform: linux/arm64, runner: linux-aarch64-cpu-4, soc_lower: 310p, soc_name: 310p}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Login to Huawei Cloud SWR (cn-north-12)
+        env:
+          HW_USERNAME_DAILY: ${{ secrets.HW_USERNAME_DAILY }}
+          HW_TOKEN_DAILY: ${{ secrets.HW_TOKEN_DAILY }}
+        run: |
+          echo "$HW_TOKEN_DAILY" | docker login -u "cn-north-12@$HW_USERNAME_DAILY" --password-stdin swr.cn-north-12.myhuaweicloud.com
+      - name: Stage CANN packages
+        run: |
+          PKG_REF="swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:pkgs-${{ matrix.arch }}-${{ matrix.soc_lower }}-${{ needs.resolve.outputs.cann_version }}"
+          if docker buildx imagetools inspect "$PKG_REF" >/dev/null 2>&1; then
+            echo "already staged: $PKG_REF"
+            exit 0
+          fi
+          echo "staging: $PKG_REF"
+          docker buildx build \
+            --platform ${{ matrix.platform }} \
+            -f cann_test_version/Dockerfile.pkgs.cann.test \
+            --build-arg CANN_VERSION=${{ needs.resolve.outputs.cann_version }} \
+            --build-arg SOC_VERSION=${{ matrix.soc_name }} \
+            --provenance=false \
+            -t "$PKG_REF" --push .
