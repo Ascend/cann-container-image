@@ -112,7 +112,7 @@ RUN ARCH=$(case "${TARGETPLATFORM}" in \
     fetch_pkg() { \
         url="${CANN_BASE_URL}/Ascend-cann-$1_${CANN_PKG_VERSION}_linux-${ARCH}.run"; \
         if curl -fL --retry 3 --retry-delay 5 --connect-timeout 30 \
-            --speed-limit 2000000 --speed-time 60 \
+            --speed-limit 1200000 --speed-time 120 \
             -H "Referer: https://www.hiascend.com/" \
             -o "$2" "${url}"; then \
             size=$(wc -c < "$2"); \
