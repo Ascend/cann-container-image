@@ -101,10 +101,13 @@ RUN ARCH=$(case "${TARGETPLATFORM}" in \
     echo "package version: ${CANN_PKG_VERSION}" && \
     fetch_pkg() { \
         url="${CANN_BASE_URL}/Ascend-cann-$1_${CANN_PKG_VERSION}_linux-${ARCH}.run"; \
-        if curl -fL --retry 3 --retry-delay 5 --connect-timeout 30 \
+        budget="$3"; \
+        timeout "${budget}" curl -fL --retry 3 --retry-delay 5 --connect-timeout 30 \
             --speed-limit 1200000 --speed-time 120 \
             -H "Referer: https://www.hiascend.com/" \
-            -o "$2" "${url}"; then \
+            -o "$2" "${url}"; \
+        rc=$?; \
+        if [ "$rc" = "0" ]; then \
             size=$(wc -c < "$2"); \
             if [ "$size" -lt 1048576 ] || [ "$(head -c 1 "$2")" = "<" ]; then \
                 echo "ERROR: suspicious package content for $1 (size=${size}): ${url}"; rm -f "$2"; return 1; \
@@ -112,12 +115,16 @@ RUN ARCH=$(case "${TARGETPLATFORM}" in \
             echo "downloaded ${url}"; return 0; \
         fi; \
         rm -f "$2"; \
-        echo "failed to download package: $1"; \
+        if [ "$rc" = "124" ]; then \
+            echo "ERROR: download exceeded ${budget}s budget for $1, node is too slow: ${url}" >&2; \
+        else \
+            echo "failed to download package: $1"; \
+        fi; \
         return 1; \
     } && \
-    fetch_pkg toolkit ~/Ascend-cann-toolkit.run && \
-    fetch_pkg "${SOC_VERSION}-ops" ~/Ascend-cann-ops.run && \
-    fetch_pkg nnal ~/Ascend-cann-nnal.run
+    fetch_pkg toolkit ~/Ascend-cann-toolkit.run 600 && \
+    fetch_pkg "${SOC_VERSION}-ops" ~/Ascend-cann-ops.run 1000 && \
+    fetch_pkg nnal ~/Ascend-cann-nnal.run 240
 
 # Note: Install CANN Toolkit Development Kit Package
 RUN chmod +x ~/Ascend-cann-toolkit.run && \
