@@ -170,6 +170,24 @@ jobs:
           fi
           echo "ref=${BASE_REF}" >> "$GITHUB_OUTPUT"
 
+      - name: Ensure CANN package image
+        id: pkgs
+        run: |
+          PKG_REF="swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:pkgs-${{ matrix.arch }}-${{ inputs.soc_lower }}-${{ inputs.cann_version }}"
+          if docker buildx imagetools inspect "$PKG_REF" >/dev/null 2>&1; then
+            echo "reusing staged CANN packages: $PKG_REF"
+          else
+            echo "staging CANN packages (arch=${{ matrix.arch }} soc=${{ inputs.soc }}): $PKG_REF"
+            docker buildx build \
+              --platform ${{ matrix.platform }} \
+              -f cann_test_version/Dockerfile.pkgs.cann.test \
+              --build-arg CANN_VERSION=${{ inputs.cann_version }} \
+              --build-arg SOC_VERSION=${{ inputs.soc }} \
+              --provenance=false \
+              -t "$PKG_REF" --push .
+          fi
+          echo "ref=${PKG_REF}" >> "$GITHUB_OUTPUT"
+
       - name: Build (PR check, no push)
         if: ${{ !inputs.push }}
         run: |
@@ -182,6 +200,7 @@ jobs:
             --build-arg SOC_VERSION=${{ inputs.soc }} \
             --build-arg CANN_SHORT_VERSION=${{ steps.cann.outputs.short_version }} \
             --build-arg BASE_IMAGE=${{ steps.base.outputs.ref }} \
+            --build-context cann_pkgs=docker-image://${{ steps.pkgs.outputs.ref }} \
             --provenance=false \
             .
 
@@ -201,6 +220,7 @@ jobs:
               --build-arg SOC_VERSION=${{ inputs.soc }} \
               --build-arg CANN_SHORT_VERSION=${{ steps.cann.outputs.short_version }} \
               --build-arg BASE_IMAGE=${{ steps.base.outputs.ref }} \
+              --build-context cann_pkgs=docker-image://${{ steps.pkgs.outputs.ref }} \
               --provenance=false \
               --cache-from type=registry,ref=swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:buildcache-shared-${{ matrix.arch }}-${{ inputs.soc_lower }}-${{ inputs.os_version }}-${{ inputs.cann_version }} \
               --cache-from type=registry,ref=swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:${{ inputs.cann_tag }} \

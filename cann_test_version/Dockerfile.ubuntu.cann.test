@@ -14,78 +14,13 @@ FROM python-installer AS cann-installer
 
 ARG TARGETPLATFORM
 
-ARG CANN_VERSION=9.1.0-20260731131545
-ARG SOC_VERSION=A3
-# Note: Get the download link according to ARCH and download the installation package
-# Note: The package version in the file name may differ from the version directory name
-# (e.g. directory 9.3.0-xxx but packages 9.3.0.P009), so resolve it by probing and OBS listing
-RUN ARCH=$(case "${TARGETPLATFORM}" in \
-        "linux/amd64") echo "x86_64" ;; \
-        "linux/arm64") echo "aarch64" ;; \
-        *) echo "Unsupported TARGETPLATFORM: ${TARGETPLATFORM}" && exit 1 ;; \
-    esac) && \
-    CANN_SHORT=$(echo "${CANN_VERSION}" | grep -oE '[0-9]+(\.[0-9]+)+' | head -1 | cut -d'.' -f1-3) && echo $CANN_SHORT && \
-    CANN_FULL="${CANN_VERSION%%-*}" && echo $CANN_FULL && \
-    CANN_BASE_URL=https://ascend-cann-open.obs.cn-north-4.myhuaweicloud.com/CANN_BVERSION/CANN%20${CANN_VERSION}/run/${ARCH}-linux && \
-    CANN_PKG_VERSION="" && \
-    for ver in "${CANN_FULL}" "${CANN_SHORT}"; do \
-        if wget --quiet --spider --timeout=30 --tries=2 "${CANN_BASE_URL}/Ascend-cann-toolkit_${ver}_linux-${ARCH}.run"; then \
-            CANN_PKG_VERSION="${ver}"; break; \
-        fi; \
-    done && \
-    if [ -z "${CANN_PKG_VERSION}" ]; then \
-        CANN_LISTING=$(wget --quiet --timeout=30 --tries=2 -O - "https://ascend-cann-open.obs.cn-north-4.myhuaweicloud.com/?prefix=CANN_BVERSION/CANN%20${CANN_VERSION}/run/${ARCH}-linux/Ascend-cann-toolkit_&max-keys=1000"); \
-        CANN_PKG_VERSION=$(echo "${CANN_LISTING}" | grep -oE "Ascend-cann-toolkit_[^<\"]+_linux-${ARCH}\.run" | head -1 | sed -E "s/^Ascend-cann-toolkit_(.*)_linux-${ARCH}\.run$/\1/"); \
-    fi && \
-    if [ -z "${CANN_PKG_VERSION}" ]; then echo "failed to resolve CANN package version"; exit 1; fi && \
-    echo "package version: ${CANN_PKG_VERSION}" && \
-    { \
-        fetch_pkg() { \
-            url="${CANN_BASE_URL}/Ascend-cann-$1_${CANN_PKG_VERSION}_linux-${ARCH}.run"; \
-            budget="$3"; \
-            : > "$2"; \
-            rc=1; \
-            attempt=0; \
-            while [ "$attempt" -lt 4 ]; do \
-                attempt=$((attempt + 1)); \
-                curl -fL -C - --connect-timeout 30 --speed-limit 5000000 --speed-time 15 \
-                    -H "Referer: https://www.hiascend.com/" \
-                    -o "$2" "${url}"; \
-                rc=$?; \
-                if [ "$rc" = "0" ]; then break; fi; \
-                sleep 1; \
-            done; \
-            if [ "$rc" != "0" ]; then \
-                timeout "${budget}" curl -fL -C - --connect-timeout 30 \
-                    -H "Referer: https://www.hiascend.com/" \
-                    -o "$2" "${url}"; \
-                rc=$?; \
-            fi; \
-            if [ "$rc" != "0" ]; then \
-                rm -f "$2"; \
-                if [ "$rc" = "124" ]; then \
-                    echo "ERROR: download exceeded ${budget}s budget for $1, node is too slow: ${url}" >&2; \
-                else \
-                    echo "failed to download package: $1 (curl rc=${rc})" >&2; \
-                fi; \
-                return 1; \
-            fi; \
-            size=$(wc -c < "$2"); \
-            if [ "$size" -lt 1048576 ] || [ "$(head -c 1 "$2")" = "<" ]; then \
-                echo "ERROR: suspicious package content for $1 (size=${size}): ${url}" >&2; rm -f "$2"; return 1; \
-            fi; \
-            echo "downloaded ${url}"; \
-            return 0; \
-        }; \
-        fail=0; \
-        ( fetch_pkg toolkit ~/Ascend-cann-toolkit.run 1500 ) & p1=$!; \
-        ( fetch_pkg "${SOC_VERSION}-ops" ~/Ascend-cann-ops.run 2400 ) & p2=$!; \
-        ( fetch_pkg nnal ~/Ascend-cann-nnal.run 1000 ) & p3=$!; \
-        wait $p1 || fail=1; \
-        wait $p2 || fail=1; \
-        wait $p3 || fail=1; \
-        [ "$fail" = "0" ]; \
-    }
+# The CANN packages are staged once per (arch, soc, version) into an image in
+# SWR (see Dockerfile.pkgs.cann.test, same region as the runners) and provided
+# as the "cann_pkgs" build context, so we never pull them from the cross-region
+# OBS bucket here.
+COPY --from=cann_pkgs /pkgs/Ascend-cann-toolkit.run /root/Ascend-cann-toolkit.run
+COPY --from=cann_pkgs /pkgs/Ascend-cann-ops.run /root/Ascend-cann-ops.run
+COPY --from=cann_pkgs /pkgs/Ascend-cann-nnal.run /root/Ascend-cann-nnal.run
 
 # Note: Install CANN Toolkit Development Kit Package
 RUN chmod +x ~/Ascend-cann-toolkit.run && \

@@ -120,8 +120,57 @@ jobs:
             echo "py_version=${PY_VERSION}"
           } >> "$GITHUB_OUTPUT"
 
-  build:
+  stage:
+    name: stage packages ${{ matrix.arch }} ${{ matrix.soc_lower }}
     needs: prepare
+    if: ${{ github.event_name != 'pull_request' }}
+    timeout-minutes: 15
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: swr.cn-southwest-2.myhuaweicloud.com/base_image/ascend-ci/vllm-ascend/act-environments-ubuntu:act-22.04
+      env:
+        SOC: ${{ matrix.soc_lower }}
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        include:
+          - {arch: amd64, platform: linux/amd64, runner: linux-amd64-cpu-4, soc_lower: a3,   soc_name: A3}
+          - {arch: amd64, platform: linux/amd64, runner: linux-amd64-cpu-4, soc_lower: 910b, soc_name: 910b}
+          - {arch: amd64, platform: linux/amd64, runner: linux-amd64-cpu-4, soc_lower: 950,  soc_name: '950'}
+          - {arch: amd64, platform: linux/amd64, runner: linux-amd64-cpu-4, soc_lower: 310p, soc_name: 310p}
+          - {arch: arm64, platform: linux/arm64, runner: linux-aarch64-cpu-4, soc_lower: a3,   soc_name: A3}
+          - {arch: arm64, platform: linux/arm64, runner: linux-aarch64-cpu-4, soc_lower: 910b, soc_name: 910b}
+          - {arch: arm64, platform: linux/arm64, runner: linux-aarch64-cpu-4, soc_lower: 950,  soc_name: '950'}
+          - {arch: arm64, platform: linux/arm64, runner: linux-aarch64-cpu-4, soc_lower: 310p, soc_name: 310p}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Login to Huawei Cloud SWR (cn-north-12)
+        env:
+          HW_USERNAME_DAILY: ${{ secrets.HW_USERNAME_DAILY }}
+          HW_TOKEN_DAILY: ${{ secrets.HW_TOKEN_DAILY }}
+        run: |
+          echo "$HW_TOKEN_DAILY" | docker login -u "cn-north-12@$HW_USERNAME_DAILY" --password-stdin swr.cn-north-12.myhuaweicloud.com
+      - name: Stage CANN packages
+        run: |
+          PKG_REF="swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:pkgs-${{ matrix.arch }}-${{ matrix.soc_lower }}-${{ needs.prepare.outputs.cann_version }}"
+          if docker buildx imagetools inspect "$PKG_REF" >/dev/null 2>&1; then
+            echo "already staged: $PKG_REF"
+            exit 0
+          fi
+          echo "staging: $PKG_REF"
+          docker buildx build \
+            --platform ${{ matrix.platform }} \
+            -f cann_test_version/Dockerfile.pkgs.cann.test \
+            --build-arg CANN_VERSION=${{ needs.prepare.outputs.cann_version }} \
+            --build-arg SOC_VERSION=${{ matrix.soc_name }} \
+            --provenance=false \
+            -t "$PKG_REF" --push .
+
+  build:
+    needs: [prepare, stage]
+    if: ${{ always() && needs.prepare.result == 'success' }}
     strategy:
       max-parallel: 8
       fail-fast: false
