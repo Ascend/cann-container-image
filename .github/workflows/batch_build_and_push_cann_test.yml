@@ -155,8 +155,10 @@ jobs:
     name: stage packages ${{ matrix.arch }} ${{ matrix.soc_lower }}
     needs: prepare
     if: ${{ github.event_name != 'pull_request' }}
-    # Staging is only a pre-warm: a slow pod must not block the builds or fail the run.
-    timeout-minutes: 10
+    # Staging is only a pre-warm: builds no longer depend on it (`needs: [prepare]`), so a slow
+    # pod may take as long as it needs here without blocking anyone; the run is not failed either.
+    # Budgets inside Dockerfile.pkgs.cann.test cap it at 1500+2400+1000s worst case.
+    timeout-minutes: 45
     continue-on-error: true
     runs-on: ${{ matrix.runner }}
     container:
