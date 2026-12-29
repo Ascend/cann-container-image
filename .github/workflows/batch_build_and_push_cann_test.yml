@@ -65,6 +65,13 @@ jobs:
           BUILD_OS: ${{ inputs.build_os }}
         run: |
           CANN_VERSION="${CANN_VERSION:-9.1.0-20260731131545}"
+          # Accept inputs like "CANN 9.3.0-20261029220010": drop the optional "CANN " prefix and surrounding spaces,
+          # otherwise the unquoted --build-arg splits on the space and buildx reports "requires 1 argument".
+          CANN_VERSION=$(printf '%s' "${CANN_VERSION}" | sed -E 's/^[[:space:]]*CANN[[:space:]]+//; s/^[[:space:]]+//; s/[[:space:]]+$//')
+          if ! printf '%s' "${CANN_VERSION}" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9A-Za-z]+)?(-[0-9A-Za-z]+)?$'; then
+            echo "ERROR: invalid CANN version: '${CANN_VERSION}'" >&2
+            exit 1
+          fi
           PY_VERSION="${PY_VERSION:-3.12.13}"
           PY_SHORT="${PY_VERSION%.*}"
           UBUNTU_OS_VERSION="${UBUNTU_OS_VERSION:-22.04}"
