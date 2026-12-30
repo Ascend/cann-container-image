@@ -37,6 +37,11 @@ on:
         required: false
         type: boolean
         default: true
+      pkgs_wait_seconds:
+        description: 'Seconds to wait for a pre-published CANN package image before building it here (0 = no wait)'
+        required: false
+        type: number
+        default: 0
     secrets:
       HW_USERNAME_DAILY:
         description: 'Huawei Cloud SWR username for daily'
@@ -86,10 +91,16 @@ on:
         required: false
         type: boolean
         default: true
+      pkgs_wait_seconds:
+        description: 'Seconds to wait for a pre-published CANN package image before building it here (0 = no wait)'
+        required: false
+        type: number
+        default: 0
 
 jobs:
   build-push-digest:
     name: build ${{ inputs.cann_tag }} (${{ matrix.arch }})
+    timeout-minutes: 75
     runs-on: ${{ matrix.runner }}
     container:
       image: swr.cn-southwest-2.myhuaweicloud.com/base_image/ascend-ci/vllm-ascend/act-environments-ubuntu:act-22.04
@@ -109,19 +120,21 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Install jq
-        if: ${{ inputs.push }}
-        run: |
-          apt-get update
-          apt-get install -y jq
-
       - name: Login to Huawei Cloud SWR (cn-north-12)
-        if: ${{ inputs.push }}
         env:
           HW_USERNAME_DAILY: ${{ secrets.HW_USERNAME_DAILY }}
           HW_TOKEN_DAILY: ${{ secrets.HW_TOKEN_DAILY }}
         run: |
-          docker login -u cn-north-12@"$HW_USERNAME_DAILY" -p "$HW_TOKEN_DAILY" swr.cn-north-12.myhuaweicloud.com
+          # A transient registry/network hiccup here must not kill the whole job.
+          for i in 1 2 3; do
+            if echo "$HW_TOKEN_DAILY" | docker login -u "cn-north-12@$HW_USERNAME_DAILY" --password-stdin swr.cn-north-12.myhuaweicloud.com; then
+              exit 0
+            fi
+            echo "docker login failed (attempt $i/3), retrying"
+            sleep 15
+          done
+          echo "ERROR: docker login failed after 3 attempts" >&2
+          exit 1
 
       - name: Compute CANN short version
         id: cann
@@ -130,6 +143,116 @@ jobs:
         run: |
           SHORT_VERSION=$(echo "${CANN_VERSION}" | grep -oE '[0-9]+(\.[0-9]+)+' | head -1 | cut -d'.' -f1-3)
           echo "short_version=${SHORT_VERSION}" >> $GITHUB_OUTPUT
+
+      - name: Warm up base image metadata
+        run: |
+          case "${{ inputs.dockerfile }}" in
+            *openeuler*) BASE_IMAGE="swr.cn-southwest-2.myhuaweicloud.com/base_image/os/openeuler:${{ inputs.os_version }}" ;;
+            *)           BASE_IMAGE="swr.cn-southwest-2.myhuaweicloud.com/base_image/os/ubuntu:${{ inputs.os_version }}" ;;
+          esac
+          for i in 1 2 3; do
+            if docker buildx imagetools inspect "$BASE_IMAGE" >/dev/null 2>&1; then
+              echo "base image metadata OK: $BASE_IMAGE"
+              exit 0
+            fi
+            echo "base image metadata unavailable (attempt $i/3), retrying"
+            sleep 15
+          done
+          echo "ERROR: base image metadata still unavailable: $BASE_IMAGE" >&2
+          exit 1
+
+      - name: Resolve shared build base
+        id: base
+        env:
+          # The stage-base job starts at the same time as these builds; give it plenty of room.
+          BASE_WAIT_SECONDS: '900'
+        run: |
+          case "${{ inputs.dockerfile }}" in
+            *openeuler*) OS_TAG=openeuler ;;
+            *)           OS_TAG=ubuntu ;;
+          esac
+          # PRs must never publish the shared refs that mainline builds reuse: the PR branch is
+          # what gets checked out, so an unmerged PR could otherwise replace a shared image, and a
+          # PR that changes Dockerfile.base.* would silently reuse the stale image instead of
+          # testing its own change. Give PRs a private namespace instead.
+          SUFFIX=""
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            SUFFIX="-pr${{ github.event.pull_request.number }}"
+          fi
+          # Both sides of this handshake (stage-base writes, build reads) derive the tag from the
+          # same script, so a Dockerfile edit invalidates the tag instead of being silently
+          # ignored, and no two jobs ever race on the same tag with different content.
+          BASE_REF=$(bash tools/cann_base_ref.sh "$OS_TAG" "${{ inputs.os_version }}" "${{ matrix.arch }}" "${{ inputs.py_version }}" "$SUFFIX")
+          echo "build base ref: $BASE_REF"
+          if docker buildx imagetools inspect "$BASE_REF" >/dev/null 2>&1; then
+            echo "reusing shared build base: $BASE_REF"
+            echo "ref=${BASE_REF}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -n "$SUFFIX" ]; then
+            # Nothing else will ever create a PR-scoped ref, so the PR builds its own copy.
+            echo "building PR-scoped build base: $BASE_REF"
+            docker buildx build \
+              --platform ${{ matrix.platform }} \
+              -f cann_test_version/Dockerfile.base.${OS_TAG}.cann.test \
+              --build-arg OS_VERSION=${{ inputs.os_version }} \
+              --build-arg PY_VERSION=${{ inputs.py_version }} \
+              --provenance=false \
+              -t "$BASE_REF" --push .
+            echo "ref=${BASE_REF}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Trusted runs: stage-base owns this ref. Wait for it instead of letting 16 build jobs
+          # each build and push the same mutable tag.
+          echo "waiting up to ${BASE_WAIT_SECONDS}s for stage-base to publish: $BASE_REF"
+          for _ in $(seq 1 $((BASE_WAIT_SECONDS / 15))); do
+            sleep 15
+            if docker buildx imagetools inspect "$BASE_REF" >/dev/null 2>&1; then
+              echo "reusing shared build base: $BASE_REF"
+              echo "ref=${BASE_REF}" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "::error::shared build base was never published: $BASE_REF (check the stage-base job)"
+          exit 1
+
+      - name: Ensure CANN package image
+        id: pkgs
+        env:
+          PKGS_WAIT_SECONDS: ${{ inputs.pkgs_wait_seconds }}
+        run: |
+          # Same rule as the shared build base: PR builds get a private namespace so they can
+          # never overwrite the refs that mainline builds consume.
+          SUFFIX=""
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            SUFFIX="-pr${{ github.event.pull_request.number }}"
+          fi
+          PKG_REF="swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:pkgs-${{ matrix.arch }}-${{ inputs.soc_lower }}-${{ inputs.cann_version }}${SUFFIX}"
+          # The batch workflow stages packages for every (arch, soc) in parallel. Normally we reuse
+          # that ref instead of downloading ~4.4GB again; if it is stuck on a slow pod we self-heal
+          # here rather than waiting forever. The ubuntu build of each (arch, soc) waits less and
+          # acts as the single owner of the shared ref, the openeuler one waits longer, so the two
+          # do not both download the same packages.
+          PKGS_WAIT=${PKGS_WAIT_SECONDS:-0}
+          if [ "${PKGS_WAIT}" -gt 0 ]; then
+            for _ in $(seq 1 $((PKGS_WAIT / 15))); do
+              if docker buildx imagetools inspect "$PKG_REF" >/dev/null 2>&1; then break; fi
+              sleep 15
+            done
+          fi
+          if docker buildx imagetools inspect "$PKG_REF" >/dev/null 2>&1; then
+            echo "reusing staged CANN packages: $PKG_REF"
+          else
+            echo "staging CANN packages (arch=${{ matrix.arch }} soc=${{ inputs.soc }}): $PKG_REF"
+            docker buildx build \
+              --platform ${{ matrix.platform }} \
+              -f cann_test_version/Dockerfile.pkgs.cann.test \
+              --build-arg CANN_VERSION=${{ inputs.cann_version }} \
+              --build-arg SOC_VERSION=${{ inputs.soc }} \
+              --provenance=false \
+              -t "$PKG_REF" --push .
+          fi
+          echo "ref=${PKG_REF}" >> "$GITHUB_OUTPUT"
 
       - name: Build (PR check, no push)
         if: ${{ !inputs.push }}
@@ -142,6 +265,8 @@ jobs:
             --build-arg CANN_VERSION=${{ inputs.cann_version }} \
             --build-arg SOC_VERSION=${{ inputs.soc }} \
             --build-arg CANN_SHORT_VERSION=${{ steps.cann.outputs.short_version }} \
+            --build-arg BASE_IMAGE=${{ steps.base.outputs.ref }} \
+            --build-context cann_pkgs=docker-image://${{ steps.pkgs.outputs.ref }} \
             --provenance=false \
             .
 
@@ -149,23 +274,47 @@ jobs:
         if: ${{ inputs.push }}
         id: build
         run: |
-          docker buildx build \
-            --platform ${{ matrix.platform }} \
-            -f cann_test_version/${{ inputs.dockerfile }} \
-            --build-arg OS_VERSION=${{ inputs.os_version }} \
-            --build-arg PY_VERSION=${{ inputs.py_version }} \
-            --build-arg CANN_VERSION=${{ inputs.cann_version }} \
-            --build-arg SOC_VERSION=${{ inputs.soc }} \
-            --build-arg CANN_SHORT_VERSION=${{ steps.cann.outputs.short_version }} \
-            --provenance=false \
-            --metadata-file /tmp/build-metadata.json \
-            --output "type=image,name=swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann,push-by-digest=true,name-canonical=true,push=true,oci-mediatypes=false" \
-            .
-          digest=$(jq -r '.["containerimage.digest"] // empty' /tmp/build-metadata.json)
-          if [ -z "$digest" ]; then
-            digest=$(jq -r '.["containerimage.name"] // empty' /tmp/build-metadata.json)
-            digest="${digest#*@}"
-          fi
+          attempt=1
+          while :; do
+            rm -f /tmp/build-metadata.json
+            docker buildx build \
+              --platform ${{ matrix.platform }} \
+              -f cann_test_version/${{ inputs.dockerfile }} \
+              --build-arg OS_VERSION=${{ inputs.os_version }} \
+              --build-arg PY_VERSION=${{ inputs.py_version }} \
+              --build-arg CANN_VERSION=${{ inputs.cann_version }} \
+              --build-arg SOC_VERSION=${{ inputs.soc }} \
+              --build-arg CANN_SHORT_VERSION=${{ steps.cann.outputs.short_version }} \
+              --build-arg BASE_IMAGE=${{ steps.base.outputs.ref }} \
+              --build-context cann_pkgs=docker-image://${{ steps.pkgs.outputs.ref }} \
+              --provenance=false \
+              --cache-from type=registry,ref=swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:buildcache-shared-${{ matrix.arch }}-${{ inputs.soc_lower }}-${{ inputs.os_version }}-${{ inputs.cann_version }} \
+              --cache-from type=registry,ref=swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:${{ inputs.cann_tag }} \
+              --metadata-file /tmp/build-metadata.json \
+              --output "type=image,name=swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann,push-by-digest=true,name-canonical=true,push=true,oci-mediatypes=false" \
+              . 2>&1 | tee /tmp/build.log
+            # Plain sed instead of jq on purpose: installing jq needs `apt-get update`,
+            # which has hung for tens of minutes on these runners and killed whole jobs.
+            digest=$(sed -n 's/.*"containerimage.digest":[[:space:]]*"\(sha256:[0-9a-f]\{64\}\)".*/\1/p' /tmp/build-metadata.json 2>/dev/null | head -1)
+            if [ -z "$digest" ]; then
+              digest=$(sed -n 's/.*"containerimage.name":[[:space:]]*"[^"]*@\(sha256:[0-9a-f]\{64\}\)".*/\1/p' /tmp/build-metadata.json 2>/dev/null | head -1)
+            fi
+            if printf '%s' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+              break
+            fi
+            if [ "$attempt" -ge 3 ]; then
+              echo "ERROR: buildx build failed after $attempt attempts (see /tmp/build.log)" >&2
+              exit 1
+            fi
+            if grep -Eq "failed to authorize|DeadlineExceeded|context deadline exceeded" /tmp/build.log; then
+              attempt=$((attempt + 1))
+              echo "transient registry/metadata error, retrying (attempt ${attempt}/3)" >&2
+              sleep 20
+              continue
+            fi
+            echo "ERROR: buildx build failed with non-transient error (see /tmp/build.log)" >&2
+            exit 1
+          done
           echo "digest=${digest}" >> "$GITHUB_OUTPUT"
 
       - name: Export digest
@@ -186,6 +335,7 @@ jobs:
 
   push-image:
     name: manifest ${{ inputs.cann_tag }}
+    timeout-minutes: 30
     runs-on: linux-amd64-cpu-4
     container:
       image: swr.cn-southwest-2.myhuaweicloud.com/base_image/ascend-ci/vllm-ascend/act-environments-ubuntu:act-22.04
@@ -202,15 +352,48 @@ jobs:
           pattern: digests-${{ inputs.cann_tag }}-*
           merge-multiple: true
 
+      - name: Validate digests
+        run: |
+          set -eu
+          count=0
+          for f in "$RUNNER_TEMP"/digests/*; do
+            [ -e "$f" ] || continue
+            count=$((count + 1))
+            name=$(basename "$f")
+            if ! printf '%s' "$name" | grep -Eq '^[0-9a-f]{64}$'; then
+              echo "ERROR: invalid digest file name: '$name'" >&2
+              exit 1
+            fi
+          done
+          if [ "$count" -ne 2 ]; then
+            echo "ERROR: expected 2 digest files, got $count" >&2
+            exit 1
+          fi
+          echo "digest files OK: $count"
+
       - name: Login to Huawei Cloud SWR (cn-north-12)
         env:
           HW_USERNAME_DAILY: ${{ secrets.HW_USERNAME_DAILY }}
           HW_TOKEN_DAILY: ${{ secrets.HW_TOKEN_DAILY }}
         run: |
-          docker login -u cn-north-12@"$HW_USERNAME_DAILY" -p "$HW_TOKEN_DAILY" swr.cn-north-12.myhuaweicloud.com
+          echo "$HW_TOKEN_DAILY" | docker login -u "cn-north-12@$HW_USERNAME_DAILY" --password-stdin swr.cn-north-12.myhuaweicloud.com
 
       - name: Create manifest list and push
         run: |
           cd "$RUNNER_TEMP/digests"
           docker buildx imagetools create -t swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:${{ inputs.cann_tag }} \
             $(printf 'swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann@sha256:%s ' *)
+
+      - name: Verify manifest architectures
+        run: |
+          set -eu
+          archs=$(docker buildx imagetools inspect --raw \
+            swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:${{ inputs.cann_tag }} \
+            | grep -o '"architecture": *"[^"]*"' \
+            | sed -E 's/.*"([^"]*)"$/\1/' \
+            | sort -u | paste -sd, -)
+          if [ "$archs" != "amd64,arm64" ]; then
+            echo "ERROR: unexpected manifest architectures: '$archs'" >&2
+            exit 1
+          fi
+          echo "manifest OK: $archs"

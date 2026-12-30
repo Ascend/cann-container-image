@@ -1,110 +1,26 @@
-# Stage 1: Install Python
+# Stage 1: Shared build base (OS + toolchain + Python + pip), prebuilt per (os, arch, py_version)
 ARG OS_VERSION=24.03
-FROM swr.cn-southwest-2.myhuaweicloud.com/base_image/os/openeuler:${OS_VERSION} AS python-installer
+ARG BASE_IMAGE=swr.cn-southwest-2.myhuaweicloud.com/base_image/os/openeuler:24.03
+FROM ${BASE_IMAGE} AS python-installer
 
 # Python Environment variables
 ARG PY_VERSION=3.12.13
 ENV PATH=/usr/local/python${PY_VERSION}/bin:${PATH}
-
-RUN yum update -y && \
-    yum install -y \
-        gcc \
-        gcc-c++ \
-        make \
-        cmake \
-        curl \
-        zlib-devel \
-        bzip2-devel \
-        openssl-devel \
-        ncurses-devel \
-        sqlite-devel \
-        readline-devel \
-        tk-devel \
-        gdbm-devel \
-        libpcap-devel \
-        xz-devel \
-        libev-devel \
-        expat-devel \
-        libffi-devel \
-        systemtap-sdt-devel \
-    && yum clean all \
-    && rm -rf /var/cache/yum \
-    && rm -rf /tmp/*
-
-# Install Python
-RUN PY_SHORT="${PY_VERSION%.*}" && echo ${PY_SHORT} && \
-    curl -fsSL https://repo.huaweicloud.com/python/${PY_VERSION}/Python-${PY_VERSION}.tgz -o /tmp/Python-${PY_VERSION}.tgz && \
-    tar -xf /tmp/Python-${PY_VERSION}.tgz -C /tmp && \
-    cd /tmp/Python-${PY_VERSION} && \
-    mkdir -p /usr/local/python${PY_VERSION}/lib && \
-    ./configure --enable-shared --enable-shared LDFLAGS="-Wl,-rpath /usr/local/python${PY_VERSION}/lib" --prefix=/usr/local/python${PY_VERSION} && \
-    make -j $(nproc) && \
-    make altinstall && \
-    ln -sf /usr/local/python${PY_VERSION}/bin/python${PY_SHORT} /usr/local/python${PY_VERSION}/bin/python3 && \
-    ln -sf /usr/local/python${PY_VERSION}/bin/pip${PY_SHORT} /usr/local/python${PY_VERSION}/bin/pip3 && \
-    ln -sf /usr/local/python${PY_VERSION}/bin/python3 /usr/local/python${PY_VERSION}/bin/python && \
-    ln -sf /usr/local/python${PY_VERSION}/bin/pip3 /usr/local/python${PY_VERSION}/bin/pip && \
-    rm -rf /tmp/*
+RUN test -x /usr/local/python${PY_VERSION}/bin/python3 \
+    || (echo "shared base image is missing /usr/local/python${PY_VERSION}; set BASE_IMAGE to a cann build-base image" >&2; exit 1)
 
 # Stage 2: Install CANN
 FROM python-installer AS cann-installer
 
 ARG TARGETPLATFORM
 
-RUN yum update -y && \
-    yum install -y \
-        unzip \
-        pciutils \
-        net-tools \
-        lapack-devel \
-        gcc-gfortran \
-        util-linux \
-        findutils \
-        wget \
-    && yum clean all \
-    && rm -rf /var/cache/yum
-
-# Note: Install CANN runtime dependencies
-RUN pip install --no-cache-dir --upgrade pip
-RUN pip install --no-cache-dir \
-        attrs cython numpy decorator sympy cffi pyyaml pathlib2 \
-        psutil protobuf==3.20 scipy requests absl-py
-
-ARG CANN_VERSION=9.1.0-20260731131545
-ARG SOC_VERSION=A3
-# Note: Get the download link according to ARCH and download the installation package
-# Note: The package version in the file name may differ from the version directory name
-# (e.g. directory 9.3.0-xxx but packages 9.3.0.P009), so resolve it by probing and OBS listing
-RUN ARCH=$(case "${TARGETPLATFORM}" in \
-        "linux/amd64") echo "x86_64" ;; \
-        "linux/arm64") echo "aarch64" ;; \
-        *) echo "Unsupported TARGETPLATFORM: ${TARGETPLATFORM}" && exit 1 ;; \
-    esac) && \
-    CANN_SHORT=$(echo "${CANN_VERSION}" | grep -oE '[0-9]+(\.[0-9]+)+' | head -1 | cut -d'.' -f1-3) && echo $CANN_SHORT && \
-    CANN_FULL="${CANN_VERSION%%-*}" && echo $CANN_FULL && \
-    CANN_BASE_URL=https://ascend-cann-open.obs.cn-north-4.myhuaweicloud.com/CANN_BVERSION/CANN%20${CANN_VERSION}/run/${ARCH}-linux && \
-    CANN_PKG_VERSION="" && \
-    for ver in "${CANN_FULL}" "${CANN_SHORT}"; do \
-        if wget --quiet --spider "${CANN_BASE_URL}/Ascend-cann-toolkit_${ver}_linux-${ARCH}.run"; then \
-            CANN_PKG_VERSION="${ver}"; break; \
-        fi; \
-    done && \
-    if [ -z "${CANN_PKG_VERSION}" ]; then \
-        CANN_LISTING=$(wget --quiet -O - "https://ascend-cann-open.obs.cn-north-4.myhuaweicloud.com/?prefix=CANN_BVERSION/CANN%20${CANN_VERSION}/run/${ARCH}-linux/Ascend-cann-toolkit_&max-keys=1000"); \
-        CANN_PKG_VERSION=$(echo "${CANN_LISTING}" | grep -oE "Ascend-cann-toolkit_[^<\"]+_linux-${ARCH}\.run" | head -1 | sed -E "s/^Ascend-cann-toolkit_(.*)_linux-${ARCH}\.run$/\1/"); \
-    fi && \
-    if [ -z "${CANN_PKG_VERSION}" ]; then echo "failed to resolve CANN package version"; exit 1; fi && \
-    echo "package version: ${CANN_PKG_VERSION}" && \
-    fetch_pkg() { \
-        url="${CANN_BASE_URL}/Ascend-cann-$1_${CANN_PKG_VERSION}_linux-${ARCH}.run"; \
-        if wget --quiet "${url}" -O "$2"; then echo "downloaded ${url}"; return 0; fi; \
-        rm -f "$2"; \
-        echo "failed to download package: $1"; \
-        return 1; \
-    } && \
-    fetch_pkg toolkit ~/Ascend-cann-toolkit.run && \
-    fetch_pkg "${SOC_VERSION}-ops" ~/Ascend-cann-ops.run && \
-    fetch_pkg nnal ~/Ascend-cann-nnal.run
+# The CANN packages are staged once per (arch, soc, version) into an image in
+# SWR (see Dockerfile.pkgs.cann.test, same region as the runners) and provided
+# as the "cann_pkgs" build context, so we never pull them from the cross-region
+# OBS bucket here.
+COPY --from=cann_pkgs /pkgs/Ascend-cann-toolkit.run /root/Ascend-cann-toolkit.run
+COPY --from=cann_pkgs /pkgs/Ascend-cann-ops.run /root/Ascend-cann-ops.run
+COPY --from=cann_pkgs /pkgs/Ascend-cann-nnal.run /root/Ascend-cann-nnal.run
 
 # Note: Install CANN Toolkit Development Kit Package
 RUN chmod +x ~/Ascend-cann-toolkit.run && \
@@ -172,8 +88,15 @@ ENV ATB_CXX_ABI=1
 
 SHELL [ "/bin/bash", "-c" ]
 
-RUN yum update -y && \
-    yum install -y \
+RUN set -eux; \
+    for i in 1 2 3; do \
+        yum clean all || true; \
+        if yum --setopt=metadata_expire=0 --setopt=timeout=60 --setopt=retries=3 -y makecache && \
+           yum --setopt=timeout=60 --setopt=retries=3 -y update; then break; fi; \
+        if [ "$i" = "3" ]; then echo "ERROR: yum update failed after 3 attempts" >&2; exit 1; fi; \
+        sleep 10; \
+    done && \
+    timeout 1800 yum install -y \
         ca-certificates \
         bash \
         glibc \
@@ -194,7 +117,7 @@ RUN yum update -y && \
 
 # Note: Install URMA (unified bus) dependency packages for 950 chip on arm64, since 950 NPU requires URMA driver support
 RUN if [ "${TARGETPLATFORM}" = "linux/arm64" ] && [ "${SOC_VERSION}" = "950" ]; then \
-        yum install -y \
+        timeout 1800 yum install -y \
             umdk-urma-lib \
             umdk-urma-tools \
             umdk-urma-bin \

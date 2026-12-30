@@ -1,0 +1,72 @@
+# Shared build base for the CANN test images (openEuler).
+# Contains everything that does NOT depend on the CANN version or the chip:
+#   OS + build toolchain + Python (compiled) + pip dependencies.
+# Built once per (os, arch, py_version) and reused by every CANN version.
+ARG OS_VERSION=24.03
+FROM swr.cn-southwest-2.myhuaweicloud.com/base_image/os/openeuler:${OS_VERSION}
+
+# Python Environment variables
+ARG PY_VERSION=3.12.13
+ENV PATH=/usr/local/python${PY_VERSION}/bin:${PATH}
+
+# Build toolchain + Python build deps + CANN install-time deps
+RUN set -eux; \
+    for i in 1 2 3; do \
+        yum clean all || true; \
+        if yum --setopt=metadata_expire=0 --setopt=timeout=60 --setopt=retries=3 -y makecache && \
+           yum --setopt=timeout=60 --setopt=retries=3 -y update; then break; fi; \
+        if [ "$i" = "3" ]; then echo "ERROR: yum update failed after 3 attempts" >&2; exit 1; fi; \
+        sleep 10; \
+    done && \
+    timeout 1800 yum install -y \
+        gcc \
+        gcc-c++ \
+        make \
+        cmake \
+        curl \
+        zlib-devel \
+        bzip2-devel \
+        openssl-devel \
+        ncurses-devel \
+        sqlite-devel \
+        readline-devel \
+        tk-devel \
+        gdbm-devel \
+        libpcap-devel \
+        xz-devel \
+        libev-devel \
+        expat-devel \
+        libffi-devel \
+        systemtap-sdt-devel \
+        unzip \
+        pciutils \
+        net-tools \
+        lapack-devel \
+        gcc-gfortran \
+        util-linux \
+        findutils \
+        wget \
+    && yum clean all \
+    && rm -rf /var/cache/yum \
+    && rm -rf /tmp/*
+
+# Install Python
+RUN PY_SHORT="${PY_VERSION%.*}" && echo ${PY_SHORT} && \
+    curl -fsSL https://repo.huaweicloud.com/python/${PY_VERSION}/Python-${PY_VERSION}.tgz -o /tmp/Python-${PY_VERSION}.tgz && \
+    tar -xf /tmp/Python-${PY_VERSION}.tgz -C /tmp && \
+    cd /tmp/Python-${PY_VERSION} && \
+    mkdir -p /usr/local/python${PY_VERSION}/lib && \
+    ./configure --enable-shared --enable-shared LDFLAGS="-Wl,-rpath /usr/local/python${PY_VERSION}/lib" --prefix=/usr/local/python${PY_VERSION} && \
+    make -j $(nproc) && \
+    make altinstall && \
+    ln -sf /usr/local/python${PY_VERSION}/bin/python${PY_SHORT} /usr/local/python${PY_VERSION}/bin/python3 && \
+    ln -sf /usr/local/python${PY_VERSION}/bin/pip${PY_SHORT} /usr/local/python${PY_VERSION}/bin/pip3 && \
+    ln -sf /usr/local/python${PY_VERSION}/bin/python3 /usr/local/python${PY_VERSION}/bin/python && \
+    ln -sf /usr/local/python${PY_VERSION}/bin/pip3 /usr/local/python${PY_VERSION}/bin/pip && \
+    rm -rf /tmp/*
+
+# CANN runtime Python dependencies
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir \
+        attrs cython numpy decorator sympy cffi pyyaml pathlib2 \
+        psutil protobuf==3.20 scipy requests absl-py
