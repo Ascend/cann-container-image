@@ -232,7 +232,8 @@ jobs:
       # Exactly one OS per (arch, soc) should build the shared package image: ubuntu owns it and
       # starts after 8 minutes, openeuler waits 20 minutes for it so the two do not both download
       # ~4.2GB (it still falls back to building it if the owner's pod is stuck as well).
-      pkgs_wait_seconds: ${{ matrix.os == 'ubuntu' && 480 || 1200 }}
+      # PRs skip the stage job entirely, so waiting there only burns 8/20 minutes for nothing.
+      pkgs_wait_seconds: ${{ (github.event_name != 'pull_request' && (matrix.os == 'ubuntu' && 480 || 1200)) || 0 }}
     secrets: inherit
 
   trigger-image-sync:

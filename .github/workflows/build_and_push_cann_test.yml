@@ -168,7 +168,18 @@ jobs:
             *openeuler*) OS_TAG=openeuler ;;
             *)           OS_TAG=ubuntu ;;
           esac
-          BASE_REF="swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:build-base-${OS_TAG}-os${{ inputs.os_version }}-${{ matrix.arch }}-py${{ inputs.py_version }}"
+          # PRs must never publish the shared refs that mainline builds reuse: the PR branch is
+          # what gets checked out, so an unmerged PR could otherwise replace a shared image, and a
+          # PR that changes Dockerfile.base.* would silently reuse the stale image instead of
+          # testing its own change. Give PRs a private namespace instead.
+          SUFFIX=""
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            SUFFIX="-pr${{ github.event.pull_request.number }}"
+          fi
+          # The base Dockerfile content hash keeps the ref aligned with its definition: once the
+          # tag exists, later edits to Dockerfile.base.* are no longer silently ignored.
+          BASE_HASH=$(sha256sum "cann_test_version/Dockerfile.base.${OS_TAG}.cann.test" | cut -c1-8)
+          BASE_REF="swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:build-base-${OS_TAG}-os${{ inputs.os_version }}-${{ matrix.arch }}-py${{ inputs.py_version }}-${BASE_HASH}${SUFFIX}"
           if docker buildx imagetools inspect "$BASE_REF" >/dev/null 2>&1; then
             echo "reusing shared build base: $BASE_REF"
           else
@@ -188,7 +199,13 @@ jobs:
         env:
           PKGS_WAIT_SECONDS: ${{ inputs.pkgs_wait_seconds }}
         run: |
-          PKG_REF="swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:pkgs-${{ matrix.arch }}-${{ inputs.soc_lower }}-${{ inputs.cann_version }}"
+          # Same rule as the shared build base: PR builds get a private namespace so they can
+          # never overwrite the refs that mainline builds consume.
+          SUFFIX=""
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            SUFFIX="-pr${{ github.event.pull_request.number }}"
+          fi
+          PKG_REF="swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:pkgs-${{ matrix.arch }}-${{ inputs.soc_lower }}-${{ inputs.cann_version }}${SUFFIX}"
           # The batch workflow stages packages for every (arch, soc) in parallel. Normally we reuse
           # that ref instead of downloading ~4.4GB again; if it is stuck on a slow pod we self-heal
           # here rather than waiting forever. The ubuntu build of each (arch, soc) waits less and
