@@ -50,6 +50,8 @@ jobs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
       cann_version: ${{ steps.set-matrix.outputs.cann_version }}
       py_version: ${{ steps.set-matrix.outputs.py_version }}
+      os_version_ubuntu: ${{ steps.set-matrix.outputs.os_version_ubuntu }}
+      os_version_openeuler: ${{ steps.set-matrix.outputs.os_version_openeuler }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -149,15 +151,75 @@ jobs:
             echo "EOF"
             echo "cann_version=${CANN_VERSION}"
             echo "py_version=${PY_VERSION}"
+            echo "os_version_ubuntu=${UBUNTU_OS_VERSION}"
+            echo "os_version_openeuler=${OPENEULER_OS_VERSION}"
           } >> "$GITHUB_OUTPUT"
+
+  stage-base:
+    name: stage base ${{ matrix.os_tag }} ${{ matrix.arch }}
+    needs: prepare
+    # The base image is version-independent, so one dedicated owner builds it once instead of the
+    # 16 chip builds racing each other on the same mutable tag. PRs skip this job and build their
+    # own private ref inside the build job, so an unmerged PR can never publish a shared base.
+    if: ${{ github.event_name != 'pull_request' }}
+    timeout-minutes: 40
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: swr.cn-southwest-2.myhuaweicloud.com/base_image/ascend-ci/vllm-ascend/act-environments-ubuntu:act-22.04
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - {os_tag: ubuntu,    arch: amd64, platform: linux/amd64, runner: linux-amd64-cpu-4}
+          - {os_tag: ubuntu,    arch: arm64, platform: linux/arm64, runner: linux-aarch64-cpu-4}
+          - {os_tag: openeuler, arch: amd64, platform: linux/amd64, runner: linux-amd64-cpu-4}
+          - {os_tag: openeuler, arch: arm64, platform: linux/arm64, runner: linux-aarch64-cpu-4}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Login to Huawei Cloud SWR (cn-north-12)
+        env:
+          HW_USERNAME_DAILY: ${{ secrets.HW_USERNAME_DAILY }}
+          HW_TOKEN_DAILY: ${{ secrets.HW_TOKEN_DAILY }}
+        run: |
+          # A transient registry/network hiccup here must not kill the whole stage job.
+          for i in 1 2 3; do
+            if echo "$HW_TOKEN_DAILY" | docker login -u "cn-north-12@$HW_USERNAME_DAILY" --password-stdin swr.cn-north-12.myhuaweicloud.com; then
+              exit 0
+            fi
+            echo "docker login failed (attempt $i/3), retrying"
+            sleep 15
+          done
+          echo "ERROR: docker login failed after 3 attempts" >&2
+          exit 1
+      - name: Stage build base
+        run: |
+          case "${{ matrix.os_tag }}" in
+            ubuntu) OS_VERSION="${{ needs.prepare.outputs.os_version_ubuntu }}" ;;
+            *)      OS_VERSION="${{ needs.prepare.outputs.os_version_openeuler }}" ;;
+          esac
+          BASE_REF=$(bash tools/cann_base_ref.sh "${{ matrix.os_tag }}" "$OS_VERSION" "${{ matrix.arch }}" "${{ needs.prepare.outputs.py_version }}")
+          if docker buildx imagetools inspect "$BASE_REF" >/dev/null 2>&1; then
+            echo "already staged: $BASE_REF"
+            exit 0
+          fi
+          echo "staging build base: $BASE_REF"
+          docker buildx build \
+            --platform ${{ matrix.platform }} \
+            -f cann_test_version/Dockerfile.base.${{ matrix.os_tag }}.cann.test \
+            --build-arg OS_VERSION="$OS_VERSION" \
+            --build-arg PY_VERSION=${{ needs.prepare.outputs.py_version }} \
+            --provenance=false \
+            -t "$BASE_REF" --push .
 
   stage:
     name: stage packages ${{ matrix.arch }} ${{ matrix.soc_lower }}
     needs: prepare
     if: ${{ github.event_name != 'pull_request' }}
-    # Staging is only a pre-warm: builds no longer depend on it (`needs: [prepare]`), so a slow
-    # pod may take as long as it needs here without blocking anyone; the run is not failed either.
-    # Budgets inside Dockerfile.pkgs.cann.test cap it at 1500+2400+1000s worst case.
+    # Staging is only a pre-warm: builds no longer depend on it (`needs: [prepare, stage-base]`),
+    # so a slow pod may take as long as it needs here without blocking anyone; the run is not
+    # failed either. Budgets inside Dockerfile.pkgs.cann.test cap it at 1500+2400+1000s worst case.
     timeout-minutes: 45
     continue-on-error: true
     runs-on: ${{ matrix.runner }}
@@ -213,8 +275,9 @@ jobs:
             -t "$PKG_REF" --push .
 
   build:
-    needs: [prepare]
-    if: ${{ always() && needs.prepare.result == 'success' }}
+    needs: [prepare, stage-base]
+    # stage-base is skipped on pull_request (PRs build their own private base ref).
+    if: ${{ always() && needs.prepare.result == 'success' && needs.stage-base.result != 'failure' }}
     strategy:
       max-parallel: 8
       fail-fast: false

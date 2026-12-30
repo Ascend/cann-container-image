@@ -161,8 +161,11 @@ jobs:
           echo "ERROR: base image metadata still unavailable: $BASE_IMAGE" >&2
           exit 1
 
-      - name: Ensure shared build base
+      - name: Resolve shared build base
         id: base
+        env:
+          # The stage-base job starts at the same time as these builds; give it plenty of room.
+          BASE_WAIT_SECONDS: '900'
         run: |
           case "${{ inputs.dockerfile }}" in
             *openeuler*) OS_TAG=openeuler ;;
@@ -176,14 +179,19 @@ jobs:
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             SUFFIX="-pr${{ github.event.pull_request.number }}"
           fi
-          # The base Dockerfile content hash keeps the ref aligned with its definition: once the
-          # tag exists, later edits to Dockerfile.base.* are no longer silently ignored.
-          BASE_HASH=$(sha256sum "cann_test_version/Dockerfile.base.${OS_TAG}.cann.test" | cut -c1-8)
-          BASE_REF="swr.cn-north-12.myhuaweicloud.com/atlas_inference/cann:build-base-${OS_TAG}-os${{ inputs.os_version }}-${{ matrix.arch }}-py${{ inputs.py_version }}-${BASE_HASH}${SUFFIX}"
+          # Both sides of this handshake (stage-base writes, build reads) derive the tag from the
+          # same script, so a Dockerfile edit invalidates the tag instead of being silently
+          # ignored, and no two jobs ever race on the same tag with different content.
+          BASE_REF=$(bash tools/cann_base_ref.sh "$OS_TAG" "${{ inputs.os_version }}" "${{ matrix.arch }}" "${{ inputs.py_version }}" "$SUFFIX")
+          echo "build base ref: $BASE_REF"
           if docker buildx imagetools inspect "$BASE_REF" >/dev/null 2>&1; then
             echo "reusing shared build base: $BASE_REF"
-          else
-            echo "building shared build base (version-independent): $BASE_REF"
+            echo "ref=${BASE_REF}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -n "$SUFFIX" ]; then
+            # Nothing else will ever create a PR-scoped ref, so the PR builds its own copy.
+            echo "building PR-scoped build base: $BASE_REF"
             docker buildx build \
               --platform ${{ matrix.platform }} \
               -f cann_test_version/Dockerfile.base.${OS_TAG}.cann.test \
@@ -191,8 +199,22 @@ jobs:
               --build-arg PY_VERSION=${{ inputs.py_version }} \
               --provenance=false \
               -t "$BASE_REF" --push .
+            echo "ref=${BASE_REF}" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
-          echo "ref=${BASE_REF}" >> "$GITHUB_OUTPUT"
+          # Trusted runs: stage-base owns this ref. Wait for it instead of letting 16 build jobs
+          # each build and push the same mutable tag.
+          echo "waiting up to ${BASE_WAIT_SECONDS}s for stage-base to publish: $BASE_REF"
+          for _ in $(seq 1 $((BASE_WAIT_SECONDS / 15))); do
+            sleep 15
+            if docker buildx imagetools inspect "$BASE_REF" >/dev/null 2>&1; then
+              echo "reusing shared build base: $BASE_REF"
+              echo "ref=${BASE_REF}" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "::error::shared build base was never published: $BASE_REF (check the stage-base job)"
+          exit 1
 
       - name: Ensure CANN package image
         id: pkgs
